@@ -1,0 +1,122 @@
+# Dirt Dash
+
+A single-screen, top-down retro dirt-track racer for **Godot 4.x**, written in GDScript. It's inspired by
+top-down arcade off-road racers like *GeneRally* and *Super Off Road*. It uses no image or audio
+files: the track, cars, particles and every sound are generated in code.
+
+![race](docs/race_red_canyon.png)
+
+## Running it
+
+1. Install **Godot 4.3 or newer**. I tested on 4.5 stable; the standard build works and you don't need .NET.
+2. In the Project Manager, click **Import**, pick `project.godot` in this folder, then **Import & Edit**.
+3. Press **F5** (Play). The window is 1280×720 and resizes cleanly.
+
+From the command line:
+
+```bash
+godot --path .                                   # play
+godot --headless --path . --fixed-fps 60 -- --autotest   # self-test: AI races on every track + input check
+godot --headless --path . -s res://scripts/dev/track_check.gd  # track geometry check
+```
+
+## Controls
+
+| | Drive | Nitro |
+|---|---|---|
+| **Player 1** | `W` `A` `S` `D` | `Left Shift` or `Space` |
+| **Player 2** | Arrow keys | `Right Shift` or `Enter` |
+
+* `S` / `↓` brakes, and reverses once you've stopped. Braking hard in a turn makes the rear end
+  slide out.
+* `M` mutes and unmutes. `Esc` takes you back to the menu.
+* Menu: **Play 1P** (vs 3 CPU), **Play 2P** (vs 2 CPU), **Track** (cycles through the tracks),
+  **Laps** (3/5/7/10, default 5) and **Sound**.
+* Each car starts with 3 nitro pips and gets one back for every lap it completes.
+
+## Tuning the drift feel
+
+Open `scenes/Car.tscn` and select the root node. Every handling value is an `@export` in the
+Inspector, grouped by section (the defaults are in `scripts/car.gd`):
+
+| Export | Default | What it does |
+|---|---|---|
+| `acceleration` | 330 | Forward thrust (px/s²) |
+| `max_speed` | 265 | Top speed on packed dirt (px/s) |
+| `reverse_speed` | 110 | Top speed in reverse |
+| `brake_force` | 560 | How hard the brakes slow the car |
+| `steer_speed` | 3.3 | Yaw rate at full lock (rad/s). Higher means a twitchier car |
+| **`grip_factor`** | 9.0 | Sideways friction while the tyres grip. **Higher = on rails, lower = loose** |
+| **`drift_factor`** | 2.4 | Sideways friction once the car breaks loose. **Lower = longer, lazier slides** |
+| **`drift_threshold`** | 55 | Sideways speed at which the tyres let go. Lower means you drift more easily |
+| `drift_steer_bonus` | 1.18 | Extra steering while sliding, so you can hold a drift |
+| `brake_slide_grip` | 0.55 | Grip multiplier when braking hard into a turn |
+| `nitro_boost_multiplier` | 1.45 | Top speed and thrust multiplier during a boost |
+| `nitro_duration` | 1.4 | Length of each boost (s) |
+| `nitro_max_pips` / `nitro_recharge_per_lap` | 3 / 1 | Boost economy |
+| `mud_drag_multiplier` | 3.2 | Drag in mud. Sand uses 60% of the extra drag |
+| `offtrack_drag_multiplier` | 2.2 | Drag on the rough verge between the dirt and the barrier |
+| `wall_restitution` / `wall_friction` | 0.55 / 0.82 | How bouncy the barriers are, and how much speed you keep along them |
+
+Recipes:
+
+* **Big, floaty GeneRally slides:** `drift_factor` 1.5, `drift_threshold` 40.
+* **Grippy kart feel:** `grip_factor` 14, `drift_threshold` 80.
+
+The AI reads `max_speed` from each car, so its pace follows your changes. Each car's surface
+grip and speed multipliers are in `SURF_GRIP` and `SURF_TOP` at the top of `car.gd`. On the race
+manager (`scenes/Race.tscn`) you can set `total_laps` and `hard_hit_speed`, the impact speed that
+triggers hitstop and camera shake.
+
+### How the physics works
+
+Every tick the car's velocity is split into a **forward** and a **lateral** component. Throttle,
+brakes and drag act on the forward part. The lateral part decays exponentially at
+`grip_factor`, or at `drift_factor` once it goes past `drift_threshold`, with hysteresis. Steering
+rotates the car body but not the velocity, so a hard turn at speed creates sideways velocity
+that bleeds off slowly. That's the drift.
+
+## Project layout
+
+```
+project.godot            1280x720, Compatibility renderer, autoload "Sfx"
+scenes/  Main.tscn       game flow root (scripts/main.gd)
+         Race.tscn       race manager (scripts/race.gd)
+         Car.tscn        car: the place to tune handling exports
+scripts/ main.gd         menu (with an attract-mode race behind it) -> race -> results, plus test modes
+         race.gd         simulation order, walls, car contacts, checkpoints/laps, standings,
+                         3-2-1-GO countdown, hitstop, camera shake, particle bursts
+         car.gd          arcade drift physics, procedural car drawing, dust/flame particles
+         ai_driver.gd    look-ahead steering, corner braking, line offset, avoidance, nitro, unstuck
+         player_input.gd keyboard -> car inputs
+         input_setup.gd  InputMap for both players (left/right Shift are told apart)
+         track_data.gd   loads tracks/*.json, Catmull-Rom spline, projection/surface/lap queries
+         track_renderer.gd  static procedural track art (gravel speckle, curbs, barriers, mud, sand)
+         skid_layer.gd   persistent skid marks in a SubViewport that is never cleared
+         audio_synth.gd  AudioStreamGenerator synth: engines, gravel hiss, beeps, chime, thud, whoosh
+         game_config.gd  track list, car colours, lap options
+         ui/             hud.gd, main_menu.gd, finish_screen.gd, ui_style.gd
+         dev/track_check.gd  geometry validator
+tracks/  red_canyon.json, switchback_ridge.json
+```
+
+## Adding a track
+
+Copy a JSON file in `tracks/` and add its path to `GameConfig.TRACKS`. The fields are:
+
+* `points`: closed-loop control points in screen pixels, listed in driving order. Point 0 is the
+  start/finish line, so put it on a straight.
+* `half_width` and `verge_width`.
+* `patches`: mud and sand circles.
+
+Then run `scripts/dev/track_check.gd`. It checks that no corner is tighter than the barrier
+offset and that separate parts of the loop aren't too close together. Checkpoints (8 sectors)
+and grid slots are generated automatically. A lap only counts once a car has passed every
+sector in order.
+
+## Notes
+
+* Headless runs print `ObjectDB instances leaked at exit` about the audio generator. A minimal
+  project with a bare `AudioStreamGenerator` prints the same warning, so it comes from the
+  engine and is harmless.
+* If you export the game, add `*.json` to the export filter so the tracks are included.

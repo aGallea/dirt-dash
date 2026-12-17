@@ -1,0 +1,373 @@
+class_name Race
+extends Node2D
+## Race manager: builds the track + cars, runs the simulation order each
+## physics tick (drivers -> car physics -> walls -> car contacts -> laps),
+## handles the 3-2-1-GO start, standings, hitstop and camera shake.
+
+signal race_finished(results: Array)
+
+enum State { COUNTDOWN, RACING, FINISHED }
+
+const CarScene := preload("res://scenes/Car.tscn")
+const COUNTDOWN_LEAD := 0.8   ## Seconds before the first red light.
+
+@export var total_laps: int = GameConfig.DEFAULT_LAPS
+@export var hard_hit_speed: float = 140.0   ## Relative speed that triggers hitstop + shake.
+
+var track: TrackData
+var cars: Array[Car] = []
+var state: State = State.COUNTDOWN
+var countdown_t: float = -COUNTDOWN_LEAD
+var race_time: float = 0.0
+var attract_mode: bool = false     ## Menu background demo: all AI, no sounds, loops.
+var human_count: int = 0
+var finish_order: Array[Car] = []
+
+var _renderer: TrackRenderer
+var _skids: SkidLayer
+var _car_layer: Node2D
+var _fx_layer: Node2D
+var _camera: Camera2D
+var _shake: float = 0.0
+var _hitstop_active: bool = false
+var _end_timer: float = -1.0
+var _last_beep: int = -1
+
+
+func setup(track_path: String, humans: int, laps: int, attract: bool = false) -> void:
+	track = TrackData.load_from_file(track_path)
+	total_laps = laps
+	human_count = humans
+	attract_mode = attract
+
+	_renderer = TrackRenderer.new()
+	_renderer.name = "TrackRenderer"
+	add_child(_renderer)
+	_renderer.setup(track)
+
+	_skids = SkidLayer.new()
+	_skids.name = "SkidLayer"
+	add_child(_skids)
+	_skids.setup(Vector2i(1280, 720))
+
+	_car_layer = Node2D.new()
+	_car_layer.name = "Cars"
+	add_child(_car_layer)
+	_fx_layer = Node2D.new()
+	_fx_layer.name = "FX"
+	add_child(_fx_layer)
+
+	_camera = Camera2D.new()
+	_camera.position = Vector2(640, 360)
+	add_child(_camera)
+	_camera.make_current()
+
+	# Grid order: humans start at the back like an arcade "catch the pack".
+	var rng := RandomNumberGenerator.new()
+	rng.randomize()
+	for i in 4:
+		var car: Car = CarScene.instantiate()
+		var human := i < humans
+		_car_layer.add_child(car)
+		car.setup(i, human, i + 1 if human else 0)
+		if human:
+			car.driver = PlayerInput.new(i + 1)
+		else:
+			car.driver = AIDriver.new(rng.randf_range(0.86, 0.98) if not attract else rng.randf_range(0.9, 0.98), rng.randi())
+		var grid_pos := 3 - i if humans > 0 else i
+		var slot := track.grid_slot(grid_pos)
+		car.position = slot["pos"]
+		car.rotation = slot["heading"]
+		var proj := track.project(car.position)
+		car.track_s = proj["s"]
+		car.track_index = proj["index"]
+		car.boosted.connect(_on_car_boosted)
+		cars.append(car)
+	_update_standings()
+
+
+func is_racing() -> bool:
+	return state == State.RACING
+
+
+func _physics_process(dt: float) -> void:
+	match state:
+		State.COUNTDOWN:
+			_tick_countdown(dt)
+		State.RACING, State.FINISHED:
+			race_time += dt if state == State.RACING else 0.0
+	_simulate(dt)
+	_update_standings()
+	if state == State.RACING:
+		_check_race_end(dt)
+	_update_audio()
+
+
+func _process(delta: float) -> void:
+	_shake = move_toward(_shake * pow(0.01, delta), 0.0, 2.0 * delta)
+	if _shake > 0.05:
+		_camera.offset = Vector2(randf_range(-1, 1), randf_range(-1, 1)) * _shake
+	else:
+		_camera.offset = Vector2.ZERO
+
+
+func _tick_countdown(dt: float) -> void:
+	countdown_t += dt
+	var light := int(floor(countdown_t))
+	if countdown_t >= 0.0 and light != _last_beep and light <= 3:
+		_last_beep = light
+		if not attract_mode:
+			if light < 3:
+				Sfx.beep(440.0, 0.2)
+			else:
+				Sfx.beep(880.0, 0.55)
+	if countdown_t >= 3.0:
+		state = State.RACING
+		race_time = 0.0
+		for car in cars:
+			car.controls_locked = false
+
+
+func _simulate(dt: float) -> void:
+	for car in cars:
+		if car.driver:
+			car.driver.update(car, self, dt)
+		var proj := track.project(car.global_position, car.track_index)
+		var surf := track.surface_at(car.global_position, proj["lateral"])
+		car.physics_step(dt, surf)
+		_collide_walls(car)
+	_collide_cars()
+	for car in cars:
+		var proj := track.project(car.global_position, car.track_index)
+		car.track_s = proj["s"]
+		car.track_lateral = proj["lateral"]
+		car.track_index = proj["index"]
+		_update_checkpoints(car)
+		car.update_fx(_skids)
+
+
+func _collide_walls(car: Car) -> void:
+	var proj := track.project(car.global_position, car.track_index)
+	var lat: float = proj["lateral"]
+	var limit := track.wall_distance() - Car.RADIUS
+	if absf(lat) <= limit:
+		return
+	var closest: Vector2 = proj["closest"]
+	var n := (car.global_position - closest).normalized()
+	if n == Vector2.ZERO:
+		return
+	car.global_position -= n * (absf(lat) - limit)
+	var vn := car.velocity.dot(n)
+	if vn > 0.0:
+		var tangential := car.velocity - n * vn
+		car.velocity = tangential * car.wall_friction - n * vn * car.wall_restitution
+		# Glancing blows twist the car a little.
+		car.spin += clampf(car.forward().cross(n) * vn * 0.012, -3.0, 3.0)
+		if vn > 70.0:
+			_spawn_burst(car.global_position + n * Car.RADIUS, Color(0.75, 0.55, 0.35), 14, vn * 0.6, 0.5)
+			if not attract_mode:
+				Sfx.thud(clampf(vn / 250.0, 0.2, 1.0))
+			if vn > hard_hit_speed and car.is_human:
+				add_shake(3.0)
+
+
+func _collide_cars() -> void:
+	var min_d := Car.RADIUS * 2.0
+	for i in cars.size():
+		for j in range(i + 1, cars.size()):
+			var a: Car = cars[i]
+			var b: Car = cars[j]
+			var d := b.global_position - a.global_position
+			var dist := d.length()
+			if dist >= min_d or dist < 0.001:
+				continue
+			var n := d / dist
+			var overlap := min_d - dist
+			a.global_position -= n * overlap * 0.5
+			b.global_position += n * overlap * 0.5
+			var rel := (b.velocity - a.velocity).dot(n)
+			if rel >= 0.0:
+				continue
+			var impulse := -(1.0 + 0.55) * rel * 0.5
+			a.velocity -= n * impulse
+			b.velocity += n * impulse
+			# Off-centre hits spin the cars.
+			a.spin += clampf(a.forward().cross(n) * -rel * 0.01, -2.5, 2.5)
+			b.spin += clampf(b.forward().cross(-n) * -rel * 0.01, -2.5, 2.5)
+			var hit_pos := a.global_position + n * Car.RADIUS
+			var strength := -rel
+			if strength > 60.0:
+				_spawn_burst(hit_pos, Color(1.0, 0.85, 0.3), 10, strength * 0.8, 0.35)
+				_spawn_burst(hit_pos, Color(0.7, 0.5, 0.32), 10, strength * 0.4, 0.6)
+				if not attract_mode:
+					Sfx.thud(clampf(strength / 220.0, 0.2, 1.0))
+			if strength > hard_hit_speed and not attract_mode:
+				add_shake(4.0)
+				hitstop(0.06)
+
+
+func _update_checkpoints(car: Car) -> void:
+	if car.finished:
+		return
+	var sector := track.checkpoint_sector(car.track_s)
+	if sector != car.next_checkpoint:
+		return
+	car.next_checkpoint = (car.next_checkpoint + 1) % TrackData.CHECKPOINT_COUNT
+	if sector != 0:
+		return
+	# Crossed the start/finish line in the right order.
+	car.laps_completed += 1
+	if car.laps_completed == 0:
+		car.lap_start_time = race_time
+		return
+	var lap_time := race_time - car.lap_start_time
+	car.lap_start_time = race_time
+	car.best_lap = minf(car.best_lap, lap_time)
+	car.on_lap_completed()
+	if car.laps_completed >= total_laps:
+		car.finished = true
+		car.finish_time = race_time
+		finish_order.append(car)
+		var ai := AIDriver.new(0.8)
+		ai.cruise = true
+		car.driver = ai
+		if not attract_mode and car.is_human:
+			Sfx.finish_fanfare()
+	elif not attract_mode and car.is_human:
+		Sfx.lap_chime()
+
+
+func _update_standings() -> void:
+	for car in cars:
+		var last_cp := (car.next_checkpoint - 1 + TrackData.CHECKPOINT_COUNT) % TrackData.CHECKPOINT_COUNT
+		var sector_len := track.length / TrackData.CHECKPOINT_COUNT
+		var frac := 0.0
+		if track.checkpoint_sector(car.track_s) == last_cp:
+			frac = (track.wrap_s(car.track_s) - last_cp * sector_len) / track.length
+		car.progress = car.laps_completed + float(last_cp) / TrackData.CHECKPOINT_COUNT + frac
+	var order := cars.duplicate()
+	order.sort_custom(_rank_less)
+	for i in order.size():
+		order[i].place = i + 1
+
+
+func _rank_less(a: Car, b: Car) -> bool:
+	if a.finished and b.finished:
+		return finish_order.find(a) < finish_order.find(b)
+	if a.finished != b.finished:
+		return a.finished
+	return a.progress > b.progress
+
+
+func _check_race_end(dt: float) -> void:
+	var humans_done := true
+	var all_done := true
+	for car in cars:
+		if not car.finished:
+			all_done = false
+			if car.is_human:
+				humans_done = false
+	if human_count > 0 and humans_done and _end_timer < 0.0:
+		_end_timer = 2.5
+	elif human_count == 0 and finish_order.size() > 0 and _end_timer < 0.0:
+		_end_timer = 25.0   # AI-only: let the pack come home.
+	if all_done and _end_timer > 1.5:
+		_end_timer = 1.5
+	if _end_timer >= 0.0:
+		_end_timer -= dt
+		if _end_timer <= 0.0:
+			state = State.FINISHED
+			race_finished.emit(get_results())
+
+
+func get_results() -> Array:
+	var order := cars.duplicate()
+	order.sort_custom(_rank_less)
+	var res: Array = []
+	for car in order:
+		res.append({
+			"place": car.place,
+			"name": GameConfig.CAR_NAMES[car.car_index],
+			"color": car.body_color,
+			"human": car.is_human,
+			"player": car.player_num,
+			"finished": car.finished,
+			"time": car.finish_time,
+			"best_lap": car.best_lap,
+			"laps": maxi(car.laps_completed, 0),
+		})
+	return res
+
+
+func standings() -> Array[Car]:
+	var order: Array[Car] = cars.duplicate()
+	order.sort_custom(_rank_less)
+	return order
+
+
+# --------------------------------------------------------------------------
+# Feedback helpers
+# --------------------------------------------------------------------------
+
+func add_shake(amount: float) -> void:
+	_shake = maxf(_shake, amount)
+
+
+func hitstop(duration: float) -> void:
+	if _hitstop_active:
+		return
+	_hitstop_active = true
+	Engine.time_scale = 0.08
+	await get_tree().create_timer(duration, true, false, true).timeout
+	Engine.time_scale = 1.0
+	_hitstop_active = false
+
+
+func _exit_tree() -> void:
+	Engine.time_scale = 1.0
+
+
+func _spawn_burst(pos: Vector2, col: Color, amount: int, spd: float, life: float) -> void:
+	var p := CPUParticles2D.new()
+	p.position = pos
+	p.amount = amount
+	p.lifetime = life
+	p.one_shot = true
+	p.explosiveness = 1.0
+	p.spread = 180.0
+	p.gravity = Vector2.ZERO
+	p.initial_velocity_min = spd * 0.3
+	p.initial_velocity_max = spd
+	p.damping_min = spd * 1.2
+	p.damping_max = spd * 2.0
+	p.scale_amount_min = 1.5
+	p.scale_amount_max = 3.0
+	var g := Gradient.new()
+	g.set_color(0, col)
+	g.set_color(1, Color(col.r, col.g, col.b, 0.0))
+	p.color_ramp = g
+	p.emitting = true
+	_fx_layer.add_child(p)
+	get_tree().create_timer(life + 0.3, false).timeout.connect(p.queue_free)
+
+
+func _on_car_boosted(car: Car) -> void:
+	_spawn_burst(car.global_position - car.forward() * 12.0, Color(0.75, 0.52, 0.32), 16, 120.0, 0.6)
+	if attract_mode:
+		return
+	Sfx.whoosh()
+	if car.is_human:
+		add_shake(2.0)
+
+
+func _update_audio() -> void:
+	if attract_mode:
+		Sfx.silence_engines()
+		return
+	var hiss := 0.0
+	for car in cars:
+		var spd01 := clampf(car.speed() / car.max_speed, 0.0, 1.4)
+		Sfx.set_engine(car.car_index, spd01, car.is_boosting(), car.is_human, car.in_throttle)
+		var soft := 0.4 if car.surface != TrackData.Surface.DIRT else 0.0
+		hiss += (car.slip + soft * spd01) * (1.0 if car.is_human else 0.4)
+	Sfx.set_hiss(hiss)

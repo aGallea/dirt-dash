@@ -1,0 +1,217 @@
+extends Node
+## Game flow: menu (with an attract-mode race behind it) -> race -> results.
+##
+## Command-line helpers (pass after `--`):
+##   --autotest        AI-only races on every track + an input smoke test; exits 0/1.
+##   --shot=<dir>      Saves menu / race / results screenshots to <dir> (needs a display).
+
+enum Mode { MENU, RACE, RESULTS }
+
+const RaceScene := preload("res://scenes/Race.tscn")
+
+var mode: Mode = Mode.MENU
+var race: Race
+var track_index: int = 0
+var laps: int = GameConfig.DEFAULT_LAPS
+var last_humans: int = 1
+var demo_humans: bool = false   ## Screenshot mode: "human" cars are AI-driven.
+
+var _ui: CanvasLayer
+var _hud: RaceHUD
+var _menu: MainMenu
+var _results: FinishScreen
+var _dim: ColorRect
+
+
+func _ready() -> void:
+	InputSetup.setup()
+	_ui = CanvasLayer.new()
+	_ui.layer = 10
+	add_child(_ui)
+	_hud = RaceHUD.new()
+	_ui.add_child(_hud)
+	_dim = ColorRect.new()
+	_dim.color = Color(0, 0, 0, 0.35)
+	_dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ui.add_child(_dim)
+	_menu = MainMenu.new()
+	_ui.add_child(_menu)
+	_results = FinishScreen.new()
+	_results.visible = false
+	_ui.add_child(_results)
+
+	_menu.play_requested.connect(start_race)
+	_menu.track_changed.connect(_on_track_changed)
+	_results.rematch_requested.connect(func() -> void: start_race(last_humans))
+	_results.menu_requested.connect(show_menu)
+
+	var args := OS.get_cmdline_user_args()
+	for a in args:
+		if a == "--autotest":
+			_run_autotest.call_deferred()
+			return
+		if a.begins_with("--shot="):
+			_run_screenshots.call_deferred(a.substr(7))
+			return
+	show_menu()
+
+
+# --------------------------------------------------------------------------
+# Flow
+# --------------------------------------------------------------------------
+
+func show_menu() -> void:
+	mode = Mode.MENU
+	_results.visible = false
+	_menu.visible = true
+	_dim.visible = true
+	_hud.visible = false
+	Sfx.silence_engines()
+	_new_race(0, laps, true)
+	_menu.grab()
+
+
+func start_race(humans: int) -> void:
+	last_humans = humans
+	track_index = _menu.track_index
+	laps = _menu.laps
+	mode = Mode.RACE
+	_menu.visible = false
+	_results.visible = false
+	_dim.visible = false
+	_hud.visible = true
+	get_viewport().gui_release_focus()
+	_new_race(humans, laps, false)
+	_hud.bind(race)
+
+
+func _new_race(humans: int, lap_count: int, attract: bool) -> void:
+	if race:
+		race.queue_free()
+		remove_child(race)
+	race = RaceScene.instantiate()
+	add_child(race)
+	move_child(race, 0)
+	race.setup(GameConfig.TRACKS[track_index], humans, lap_count, attract)
+	if demo_humans:
+		for car in race.cars:
+			if car.is_human:
+				car.driver = AIDriver.new(0.97)
+	race.race_finished.connect(_on_race_finished.bind(race))
+
+
+func _on_race_finished(results: Array, which: Race) -> void:
+	if which != race:
+		return
+	if race.attract_mode:
+		_new_race(0, laps, true)  # loop the demo
+		return
+	mode = Mode.RESULTS
+	Sfx.silence_engines()
+	_hud.visible = true
+	_dim.visible = true
+	_results.show_results(results, race.track.name, race.total_laps)
+
+
+func _on_track_changed(i: int) -> void:
+	track_index = i
+	if mode == Mode.MENU:
+		_new_race(0, laps, true)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("toggle_mute"):
+		Sfx.toggle_mute()
+		_menu._refresh()
+	elif event.is_action_pressed("back_to_menu") and mode != Mode.MENU:
+		show_menu()
+
+
+# --------------------------------------------------------------------------
+# Self tests
+# --------------------------------------------------------------------------
+
+func _run_autotest() -> void:
+	var ok := true
+	_menu.visible = false
+	for i in GameConfig.TRACKS.size():
+		track_index = i
+		_new_race(0, 2, false)
+		var t0 := Time.get_ticks_msec()
+		while race.state != Race.State.FINISHED and race.race_time < 300.0:
+			await get_tree().physics_frame
+		var res := race.get_results()
+		print("[autotest] %s: race_time=%.1fs (%d ms wall)" % [race.track.name, race.race_time, Time.get_ticks_msec() - t0])
+		for r in res:
+			print("   %s %-6s finished=%s time=%s best=%s" % [GameConfig.ordinal(r["place"]), r["name"], r["finished"],
+				GameConfig.format_time(r["time"]), GameConfig.format_time(r["best_lap"])])
+			if not r["finished"]:
+				ok = false
+	# Input smoke test: 2P race, hold P1 throttle + P2 throttle/right after GO.
+	track_index = 0
+	_new_race(2, 1, false)
+	while race.state == Race.State.COUNTDOWN:
+		await get_tree().physics_frame
+	var p1 := race.cars[0]
+	var p2 := race.cars[1]
+	var start1 := p1.global_position
+	var start2 := p2.global_position
+	Input.action_press("p1_up")
+	Input.action_press("p2_up")
+	for k in 60:
+		await get_tree().physics_frame
+	Input.action_press("p1_nitro")
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	Input.action_release("p1_nitro")
+	var boosted := p1.is_boosting() and p1.nitro_pips == p1.nitro_max_pips - 1
+	for k in 30:
+		await get_tree().physics_frame
+	Input.action_release("p1_up")
+	Input.action_release("p2_up")
+	var moved1 := p1.global_position.distance_to(start1)
+	var moved2 := p2.global_position.distance_to(start2)
+	print("[autotest] input: P1 moved %.0fpx (boost fired: %s), P2 moved %.0fpx" % [moved1, boosted, moved2])
+	if moved1 < 80.0 or moved2 < 80.0 or not boosted:
+		ok = false
+	print("[autotest] RESULT: ", "PASS" if ok else "FAIL")
+	Sfx.shutdown()
+	await get_tree().create_timer(0.2).timeout  # let the audio server release the stream
+	get_tree().quit(0 if ok else 1)
+
+
+func _run_screenshots(dir: String) -> void:
+	DirAccess.make_dir_recursive_absolute(dir)
+	Sfx.set_muted(true)
+	demo_humans = true
+	show_menu()
+	await get_tree().create_timer(6.0).timeout
+	await _save_shot(dir + "/menu.png")
+	_menu.track_index = 0
+	start_race(1)
+	await get_tree().create_timer(2.0).timeout
+	await _save_shot(dir + "/countdown.png")
+	await get_tree().create_timer(9.0).timeout
+	await _save_shot(dir + "/race_red_canyon.png")
+	_menu.track_index = 1
+	start_race(2)
+	await get_tree().create_timer(16.0).timeout
+	await _save_shot(dir + "/race_switchback.png")
+	_menu.track_index = 0
+	_menu.laps = 1
+	start_race(1)
+	while mode != Mode.RESULTS:
+		await get_tree().process_frame
+	await get_tree().create_timer(1.0).timeout
+	await _save_shot(dir + "/results.png")
+	Sfx.shutdown()
+	await get_tree().create_timer(0.2).timeout
+	get_tree().quit()
+
+
+func _save_shot(path: String) -> void:
+	await RenderingServer.frame_post_draw
+	var img := get_viewport().get_texture().get_image()
+	img.save_png(path)
+	print("[shot] ", path)
