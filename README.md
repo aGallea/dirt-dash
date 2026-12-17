@@ -4,7 +4,11 @@ A single-screen, top-down retro dirt-track racer for **Godot 4.x**, written in G
 top-down arcade off-road racers like *GeneRally* and *Super Off Road*. It uses no image or audio
 files: the track, cars, particles and every sound are generated in code.
 
-![race](docs/race_red_canyon.png)
+![Gameplay: 3-2-1-GO start and the pack drifting through the first corners of Red Canyon](docs/gameplay.gif)
+
+| Menu | Switchback Ridge | Results |
+|---|---|---|
+| ![menu](docs/menu.png) | ![Switchback Ridge](docs/race_switchback.png) | ![results](docs/results.png) |
 
 ## Running it
 
@@ -18,6 +22,16 @@ From the command line:
 godot --path .                                   # play
 godot --headless --path . --fixed-fps 60 -- --autotest   # self-test: AI races on every track + input check
 godot --headless --path . -s res://scripts/dev/track_check.gd  # track geometry check
+```
+
+### Recording gameplay footage
+
+`--demo=<seconds>` plays an AI-driven race (`--track=<index>` picks the track) and exits. Combine it with
+Godot's Movie Maker mode to render footage frame by frame. Then convert it to a GIF with ffmpeg:
+
+```bash
+godot --path . --write-movie race.avi --fixed-fps 30 -- --demo=13 --track=0
+ffmpeg -ss 2.6 -t 9 -i race.avi -vf "fps=15,scale=800:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=96[p];[b][p]paletteuse" docs/gameplay.gif
 ```
 
 ## Controls

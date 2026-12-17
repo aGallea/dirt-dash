@@ -4,6 +4,8 @@ extends Node
 ## Command-line helpers (pass after `--`):
 ##   --autotest        AI-only races on every track + an input smoke test; exits 0/1.
 ##   --shot=<dir>      Saves menu / race / results screenshots to <dir> (needs a display).
+##   --demo=<seconds>  Plays an AI-driven 2P race on track --track=<i> then quits.
+##                     Pair with --write-movie to record gameplay footage.
 
 enum Mode { MENU, RACE, RESULTS }
 
@@ -53,6 +55,13 @@ func _ready() -> void:
 			return
 		if a.begins_with("--shot="):
 			_run_screenshots.call_deferred(a.substr(7))
+			return
+		if a.begins_with("--demo="):
+			var t_idx := 0
+			for b in args:
+				if b.begins_with("--track="):
+					t_idx = int(b.substr(8))
+			_run_demo.call_deferred(float(a.substr(7)), t_idx)
 			return
 	show_menu()
 
@@ -207,6 +216,15 @@ func _run_screenshots(dir: String) -> void:
 	await _save_shot(dir + "/results.png")
 	Sfx.shutdown()
 	await get_tree().create_timer(0.2).timeout
+	get_tree().quit()
+
+
+func _run_demo(seconds: float, t_idx: int) -> void:
+	demo_humans = true
+	_menu.track_index = clampi(t_idx, 0, GameConfig.TRACKS.size() - 1)
+	start_race(2)
+	await get_tree().create_timer(seconds).timeout
+	Sfx.shutdown()
 	get_tree().quit()
 
 
