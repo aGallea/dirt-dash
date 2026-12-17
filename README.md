@@ -1,5 +1,8 @@
 # Dirt Dash
 
+[![Play in browser](https://img.shields.io/badge/%E2%96%B6%20Play-in%20browser-d9772f?style=for-the-badge)](https://agallea.github.io/dirt-dash/)
+[![Build & deploy](https://github.com/aGallea/dirt-dash/actions/workflows/deploy-web.yml/badge.svg)](https://github.com/aGallea/dirt-dash/actions/workflows/deploy-web.yml)
+
 A single-screen, top-down retro dirt-track racer for **Godot 4.x**, written in GDScript. It's inspired by
 top-down arcade off-road racers like *GeneRally* and *Super Off Road*. It uses no image or audio
 files: the track, cars, particles and every sound are generated in code.
