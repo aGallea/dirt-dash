@@ -10,6 +10,36 @@ files: the track, cars, particles and every sound are generated in code.
 |---|---|---|
 | ![menu](docs/menu.png) | ![Switchback Ridge](docs/race_switchback.png) | ![results](docs/results.png) |
 
+## Play in your browser
+
+**▶ https://agallea.github.io/dirt-dash/**. Click the game once so it gets keyboard focus and sound,
+then press Enter to start.
+
+The link works once GitHub Pages is turned on for the repo (see below). After that, every push to `main`
+rebuilds and redeploys the game through `.github/workflows/deploy-web.yml`. That workflow also runs
+the self-test, and each run attaches a downloadable `dirt-dash-web` build.
+
+<details><summary>Turning on GitHub Pages (one-time)</summary>
+
+1. **Settings → Pages → Build and deployment → Source: GitHub Actions.**
+2. Pages on a **private** repo needs a paid GitHub plan (Pro/Team). On a free account, make the repo public
+   (**Settings → General → Danger Zone → Change visibility**). Or host the build on itch.io instead (below).
+3. **Actions → Build & deploy web version → Run workflow**, or push any commit.
+
+**itch.io alternative (works with a private repo):** download the `dirt-dash-web` artifact from an Actions
+run, zip the files inside it, and upload the zip to a new itch.io project as an HTML game. Set the viewport to
+1280×720.
+</details>
+
+The web build is single-threaded (`variant/thread_support=false`), so it runs on any static host without
+special COOP/COEP headers. To build it locally, install the Godot 4.5 export templates
+(**Editor → Manage Export Templates**) and run:
+
+```bash
+godot --headless --path . --export-release "Web" build/web/index.html
+cd build/web && python3 -m http.server 8000   # then open http://localhost:8000
+```
+
 ## Running it
 
 1. Install **Godot 4.3 or newer**. I tested on 4.5 stable; the standard build works and you don't need .NET.
