@@ -7,6 +7,7 @@ extends Node
 ##   --demo=<seconds>  Plays an AI-driven 2P race on track --track=<i> then quits.
 ##                     Pair with --write-movie to record gameplay footage, or with
 ##                     --audio-render=<file.wav> to write just its sound (works headless).
+##   --touch           Starts in touch mode (phone layout) without touching the screen.
 
 enum Mode { MENU, RACE, RESULTS }
 
@@ -64,6 +65,9 @@ func _ready() -> void:
 	_results.menu_requested.connect(show_menu)
 
 	var args := OS.get_cmdline_user_args()
+	if "--touch" in args:
+		TouchControls.touch_mode = true
+		_on_touch_mode_started.call_deferred()
 	for a in args:
 		if a == "--autotest":
 			_run_autotest.call_deferred()
@@ -159,6 +163,8 @@ func toggle_mute() -> void:
 
 func _on_touch_mode_started() -> void:
 	_hud.queue_redraw()
+	_menu.apply_touch_mode()
+	_results.apply_touch_mode()
 
 
 func _unhandled_input(event: InputEvent) -> void:

@@ -10,6 +10,7 @@ var _panel: PanelContainer
 var _rows: VBoxContainer
 var _summary: Label
 var _rematch: Button
+var _menu_btn: Button
 
 
 func _ready() -> void:
@@ -41,12 +42,19 @@ func _ready() -> void:
 	_rematch.custom_minimum_size = Vector2(180, 44)
 	_rematch.pressed.connect(func() -> void: rematch_requested.emit())
 	buttons.add_child(_rematch)
-	var menu := Button.new()
-	menu.text = "MENU"
-	UIStyle.style_button(menu)
-	menu.custom_minimum_size = Vector2(180, 44)
-	menu.pressed.connect(func() -> void: menu_requested.emit())
-	buttons.add_child(menu)
+	_menu_btn = Button.new()
+	_menu_btn.text = "MENU"
+	UIStyle.style_button(_menu_btn)
+	_menu_btn.custom_minimum_size = Vector2(180, 44)
+	_menu_btn.pressed.connect(func() -> void: menu_requested.emit())
+	buttons.add_child(_menu_btn)
+
+
+## Phones: taller buttons for thumbs.
+func apply_touch_mode() -> void:
+	for b in [_rematch, _menu_btn]:
+		b.custom_minimum_size = Vector2(200, 60)
+		b.add_theme_font_size_override("font_size", 22)
 
 
 func show_results(results: Array, track_name: String, laps: int) -> void:

@@ -17,6 +17,7 @@ func _run() -> void:
 	check(await _controls() == true, "controls section ran to the end")
 	check(_settings() == true, "settings section ran to the end")
 	check(await _driving() == true, "driving section ran to the end")
+	check(await _menu() == true, "menu section ran to the end")
 	print("[touch_check] %d checks, %d failed" % [_count, _fails])
 	print("[touch_check] ", "PASS" if _fails == 0 else "FAIL")
 	quit(0 if _fails == 0 else 1)
@@ -212,4 +213,35 @@ func _driving() -> bool:
 	car.free()
 	car2.free()
 	tc.queue_free()
+	return true
+
+
+func _menu() -> bool:
+	var saved := GameSettings.controls
+	GameSettings.controls = "wheel"
+	var menu := MainMenu.new()
+	root.add_child(menu)
+	await process_frame
+	await process_frame
+	check(menu._controls_btn.text == "CONTROLS:  WHEEL  >", "controls row shows wheel (got '%s')" % menu._controls_btn.text)
+	check(not "▸" in menu._track_btn.text, "no glyphs the web font lacks")
+	check(menu._play2.visible, "2P shown on desktop")
+	menu.apply_touch_mode()
+	check(not menu._play2.visible, "2P hidden in touch mode")
+	check(menu._play1.custom_minimum_size.y >= 56.0, "touch buttons are tall")
+	check("GAS" in menu._help.text, "touch help text")
+	menu._controls_btn.pressed.emit()
+	check(GameSettings.controls == "stick" and menu._controls_btn.text == "CONTROLS:  STICK  >", "controls cycle to stick")
+	menu._controls_btn.pressed.emit()
+	check(GameSettings.controls == "wheel", "controls cycle back to wheel")
+	check(not menu._ios_hint.visible, "no iPhone hint off iOS")
+	GameSettings.controls = saved
+	GameSettings.save_to()
+	menu.queue_free()
+	var fin := FinishScreen.new()
+	root.add_child(fin)
+	await process_frame
+	fin.apply_touch_mode()
+	check(fin._rematch.custom_minimum_size.y >= 56.0, "results buttons tall in touch mode")
+	fin.queue_free()
 	return true
