@@ -15,6 +15,7 @@ func _run() -> void:
 	check(_codec() == true, "codec section ran to the end")
 	check(_clock() == true, "clock section ran to the end")
 	check(_snapshots() == true, "snapshot section ran to the end")
+	check(_bumps() == true, "bump section ran to the end")
 	print("[net_check] %d checks, %d failed" % [_count, _fails])
 	print("[net_check] ", "PASS" if _fails == 0 else "FAIL")
 	quit(0 if _fails == 0 else 1)
@@ -127,4 +128,53 @@ func _snapshots() -> bool:
 	o.push(100, _snap(100, 100.0))
 	o.push(50, _snap(50, 999.0))
 	check(o.newest_ms() == 100 and (o.sample(50)["pos"] as Vector2).distance_to(Vector2(100, 0)) < 0.01, "out-of-order snapshot ignored")
+	return true
+
+
+func _v(a: Vector2, b: Vector2) -> bool:
+	return a.distance_to(b) < 0.01
+
+
+func _bumps() -> bool:
+	# Numbers worked out from Race._collide_cars as it was before the refactor:
+	# a at (0,0) going right at 100, b at (12,9) going left at 50 -> n = (0.8, 0.6),
+	# closing speed 120, impulse 1.55 * 120 * 0.5 = 93, overlap 5.
+	var r := CarContact.collide_pair(Vector2.ZERO, Vector2(100, 0), Vector2.RIGHT,
+			Vector2(12, 9), Vector2(-50, 0), Vector2.LEFT)
+	check(r["hit"], "overlapping cars hit")
+	check(_v(r["push_a"], Vector2(-2, -1.5)) and _v(r["push_b"], Vector2(2, 1.5)), "overlap split evenly")
+	check(_v(r["dv_a"], Vector2(-74.4, -55.8)) and _v(r["dv_b"], Vector2(74.4, 55.8)), "impulse matches offline formula")
+	check(is_equal_approx(r["spin_a"], 0.72) and is_equal_approx(r["spin_b"], 0.72), "spin matches offline formula")
+	check(is_equal_approx(r["strength"], 120.0), "strength is the closing speed")
+	var apart := CarContact.collide_pair(Vector2.ZERO, Vector2.ZERO, Vector2.RIGHT, Vector2(30, 0), Vector2.ZERO, Vector2.RIGHT)
+	check(not apart["hit"], "cars 30 px apart don't touch")
+	var opening := CarContact.collide_pair(Vector2.ZERO, Vector2(-10, 0), Vector2.RIGHT, Vector2(15, 0), Vector2(10, 0), Vector2.RIGHT)
+	check(opening["hit"] and _v(opening["dv_a"], Vector2.ZERO) and opening["strength"] == 0.0, "separating cars: no impulse")
+
+	# Head-on: both devices see the contact; each car's speed changes exactly once.
+	var dev_a := BumpBook.new()   # owns car 0
+	var dev_b := BumpBook.new()   # owns car 1
+	var changes := {0: 0, 1: 0}
+	if dev_a.local_is_new(0, 1, 1000):
+		dev_a.note_local(0, 1, 1000)
+		changes[0] += 1
+	if dev_b.local_is_new(1, 0, 1020):
+		dev_b.note_local(1, 0, 1020)
+		changes[1] += 1
+	if dev_a.should_apply_remote(0, 1, 1060):   # B's bump reaches A
+		changes[0] += 1
+	if dev_b.should_apply_remote(1, 0, 1060):   # A's bump reaches B
+		changes[1] += 1
+	check(changes[0] == 1 and changes[1] == 1, "head-on bump counted once each side")
+
+	# Only A sees it: B still gets pushed, then ignores its own late detection.
+	var a2 := BumpBook.new()
+	var b2 := BumpBook.new()
+	check(a2.local_is_new(0, 1, 1000), "first local detection is new")
+	a2.note_local(0, 1, 1000)
+	check(b2.should_apply_remote(1, 0, 1040), "one-sided detection still moves the other car")
+	check(not b2.local_is_new(1, 0, 1080), "late local detection after a received bump is skipped")
+	check(not a2.local_is_new(0, 1, 1100), "same contact next frames is not new")
+	check(a2.local_is_new(0, 1, 1400), "a new contact after the window counts again")
+	check(b2.should_apply_remote(1, 0, 1400), "a received bump after the window applies")
 	return true

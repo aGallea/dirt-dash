@@ -5,6 +5,7 @@ extends Node2D
 ## handles the 3-2-1-GO start, standings, hitstop and camera shake.
 
 signal race_finished(results: Array)
+signal bump_out(bytes: PackedByteArray)   ## Online: a bump for a car owned by another device.
 
 enum State { COUNTDOWN, RACING, FINISHED }
 
@@ -24,6 +25,9 @@ var human_count: int = 0
 var finish_order: Array[Car] = []
 var online: bool = false
 var my_car: Car = null             ## Online: the car this device's player drives.
+var remote_buffers: Dictionary = {}  ## Online: car_index -> SnapshotBuffer for remote cars.
+var net_rtt_ms: int = 0              ## Online: round trip to the relay, for guessing "now".
+var _bumps := BumpBook.new()
 
 var _renderer: TrackRenderer
 var _overlay: TrackRenderer        ## Bridge decks + tunnel roofs, drawn above ground-level cars.
@@ -259,42 +263,91 @@ func _collide_walls(car: Car) -> void:
 
 
 func _collide_cars() -> void:
-	var min_d := Car.RADIUS * 2.0
 	for i in cars.size():
 		for j in range(i + 1, cars.size()):
 			var a: Car = cars[i]
 			var b: Car = cars[j]
-			if not (a.local and b.local):
-				continue  # online pairs with a remote car are handled by the bump exchange
-			if absf(a.z - b.z) > 16.0:
-				continue  # one is on the bridge, the other underneath (or mid-jump)
-			var d := b.global_position - a.global_position
-			var dist := d.length()
-			if dist >= min_d or dist < 0.001:
-				continue
-			var n := d / dist
-			var overlap := min_d - dist
-			a.global_position -= n * overlap * 0.5
-			b.global_position += n * overlap * 0.5
-			var rel := (b.velocity - a.velocity).dot(n)
-			if rel >= 0.0:
-				continue
-			var impulse := -(1.0 + 0.55) * rel * 0.5
-			a.velocity -= n * impulse
-			b.velocity += n * impulse
-			# Off-centre hits spin the cars.
-			a.spin += clampf(a.forward().cross(n) * -rel * 0.01, -2.5, 2.5)
-			b.spin += clampf(b.forward().cross(-n) * -rel * 0.01, -2.5, 2.5)
-			var hit_pos := a.global_position + n * Car.RADIUS
-			var strength := -rel
-			if strength > 60.0:
-				_spawn_burst(hit_pos, Color(1.0, 0.85, 0.3), 10, strength * 0.8, 0.35)
-				_spawn_burst(hit_pos, Color(0.7, 0.5, 0.32), 10, strength * 0.4, 0.6)
-				if not attract_mode:
-					Sfx.thud(clampf(strength / 220.0, 0.2, 1.0))
-			if strength > hard_hit_speed and not attract_mode:
-				add_shake(4.0)
-				hitstop(0.06)
+			if a.local and b.local:
+				_collide_local(a, b)
+			elif a.local or b.local:
+				_collide_remote(a if a.local else b, b if a.local else a)
+
+
+## Both cars simulated here (offline, or online computer cars on the host).
+func _collide_local(a: Car, b: Car) -> void:
+	if absf(a.z - b.z) > 16.0:
+		return  # one is on the bridge, the other underneath (or mid-jump)
+	var c := CarContact.collide_pair(a.global_position, a.velocity, a.forward(),
+			b.global_position, b.velocity, b.forward())
+	if not c["hit"]:
+		return
+	a.global_position += c["push_a"]
+	b.global_position += c["push_b"]
+	a.velocity += c["dv_a"]
+	b.velocity += c["dv_b"]
+	a.spin += c["spin_a"]
+	b.spin += c["spin_b"]
+	_contact_fx(a.global_position + (c["normal"] as Vector2) * Car.RADIUS, c["strength"])
+
+
+## Online: our car against a car on another device, placed where it most
+## likely is right now. Our car takes its half here; the other half is sent
+## to the other device as a bump. BumpBook keeps each contact counted once.
+func _collide_remote(mine: Car, other: Car) -> void:
+	var buf: SnapshotBuffer = remote_buffers.get(other.car_index)
+	if buf == null:
+		return
+	var now := race_ms() + net_rtt_ms / 2
+	if buf.is_stale(now):
+		return
+	var pose := buf.extrapolated(now)
+	if absf(mine.z - float(pose["z"])) > 16.0:
+		return
+	var other_fwd := Vector2.RIGHT.rotated(float(pose["angle"]))
+	var c := CarContact.collide_pair(mine.global_position, mine.velocity, mine.forward(),
+			pose["pos"], pose["vel"], other_fwd)
+	if not c["hit"]:
+		return
+	mine.global_position += c["push_a"]
+	if c["strength"] <= 0.0 or not _bumps.local_is_new(mine.car_index, other.car_index, race_ms()):
+		return
+	_bumps.note_local(mine.car_index, other.car_index, race_ms())
+	mine.velocity += c["dv_a"]
+	mine.spin += c["spin_a"]
+	bump_out.emit(NetCodec.encode_bump(other.car_index, mine.car_index, c["dv_b"], c["spin_b"], race_ms()))
+	_contact_fx(mine.global_position + (c["normal"] as Vector2) * Car.RADIUS, c["strength"])
+
+
+## Online: another device saw our car get hit.
+func apply_bump(d: Dictionary) -> void:
+	var target: int = d.get("target", -1)
+	var source: int = d.get("source", -1)
+	if target < 0 or target >= cars.size() or source < 0 or source >= cars.size():
+		return
+	var car := cars[target]
+	if not car.local or not _bumps.should_apply_remote(target, source, race_ms()):
+		return
+	var dv: Vector2 = d["impulse"]
+	car.velocity += dv
+	car.spin += float(d["spin"])
+	_contact_fx(car.global_position - dv.normalized() * Car.RADIUS, dv.length() * 2.0 / (1.0 + CarContact.RESTITUTION))
+
+
+func _contact_fx(hit_pos: Vector2, strength: float) -> void:
+	if strength > 60.0:
+		_spawn_burst(hit_pos, Color(1.0, 0.85, 0.3), 10, strength * 0.8, 0.35)
+		_spawn_burst(hit_pos, Color(0.7, 0.5, 0.32), 10, strength * 0.4, 0.6)
+		if not attract_mode:
+			Sfx.thud(clampf(strength / 220.0, 0.2, 1.0))
+	if strength > hard_hit_speed and not attract_mode:
+		add_shake(4.0)
+		if not online:
+			hitstop(0.06)   # online it would knock this device off the shared race clock
+
+
+## Race time in whole milliseconds (online: the shared race clock).
+func race_ms() -> int:
+	return int(race_time * 1000.0)
 
 
 func _update_checkpoints(car: Car) -> void:
