@@ -3,6 +3,7 @@ name: Build & deploy web version
 on:
   push:
     branches: [main]
+  pull_request:          # checks only; the deploy job skips pull requests
   workflow_dispatch:
 
 permissions:
@@ -11,7 +12,7 @@ permissions:
   id-token: write
 
 concurrency:
-  group: pages
+  group: pages-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -71,6 +72,25 @@ jobs:
           ~/godot/godot --headless --path . -s res://scripts/dev/net_check.gd | tee net_check.log
           grep -q '\[net_check\] PASS' net_check.log
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+
+      - name: Online relay tests
+        working-directory: server
+        run: |
+          npm ci
+          npm test
+
+      - name: Online races check (game clients against a local relay)
+        # Real time, not --fixed-fps: the race clock follows the relay's clock.
+        working-directory: server
+        run: |
+          node test/run.mjs --with "$HOME/godot/godot --headless --path .. -- --online-check=ws://localhost:8788" | tee online_check.log
+          grep -q '\[online_check\] PASS' online_check.log
+
       - name: Export web build
         run: |
           mkdir -p build/web
@@ -85,12 +105,14 @@ jobs:
           path: build/web
 
       - name: Upload Pages artifact
+        if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v3
         with:
           path: build/web
 
   deploy:
     needs: build
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     environment:
       name: github-pages
