@@ -1,0 +1,287 @@
+extends SceneTree
+## Dev check: touch steering math and touch controls.
+## Run: godot --headless --path . -s res://scripts/dev/touch_check.gd
+
+var _fails := 0
+var _count := 0
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
+	_steer_math()
+	_layout_math()
+	# A runtime error aborts a section silently, so each one must report back.
+	check(await _controls() == true, "controls section ran to the end")
+	check(_settings() == true, "settings section ran to the end")
+	check(await _driving() == true, "driving section ran to the end")
+	check(await _menu() == true, "menu section ran to the end")
+	check(_web_app() == true, "web app section ran to the end")
+	print("[touch_check] %d checks, %d failed" % [_count, _fails])
+	print("[touch_check] ", "PASS" if _fails == 0 else "FAIL")
+	quit(0 if _fails == 0 else 1)
+
+
+func check(ok: bool, what: String) -> void:
+	_count += 1
+	if not ok:
+		_fails += 1
+		print("[touch_check] FAILED: ", what)
+
+
+func _steer_math() -> void:
+	check(is_equal_approx(TouchSteer.wheel_steer(0.0), 0.0), "wheel centre")
+	check(is_equal_approx(TouchSteer.wheel_steer(deg_to_rad(60)), 0.5), "wheel half right")
+	check(is_equal_approx(TouchSteer.wheel_steer(deg_to_rad(-300)), -1.0), "wheel clamps")
+	check(TouchSteer.stick_steer(Vector2(0.1, 0.1), 0.0) == 0.0, "stick dead zone")
+	check(is_equal_approx(TouchSteer.stick_steer(Vector2(1, 0), 0.0), 0.0), "stick ahead")
+	check(TouchSteer.stick_steer(Vector2(0, 1), 0.0) > 0.99, "stick screen-down from heading right = turn right")
+	check(TouchSteer.stick_steer(Vector2(0, -1), 0.0) < -0.99, "stick screen-up = turn left")
+	check(TouchSteer.stick_steer(Vector2(1, 0), PI / 2) < -0.99, "car facing down, stick right = turn left")
+	check(TouchSteer.stick_steer(Vector2(-1, 0.01), 0.0, -1.0) < -0.99, "behind: keeps previous side (left)")
+	check(TouchSteer.stick_steer(Vector2(-1, -0.01), 0.0, 1.0) > 0.99, "behind: keeps previous side (right)")
+
+
+func _layout_math() -> void:
+	var phone := Rect2(0, 0, 1560, 720)
+	check(UIStyle.center_in(phone, Vector2(440, 500)) == Vector2(560, 110), "centre in phone-wide rect")
+	check(UIStyle.center_in(Rect2(0, 0, 1280, 720), Vector2(440, 500)) == Vector2(420, 110), "centre in 16:9 rect")
+	check(UIStyle.center_in(Rect2(-140, 0, 1560, 720), Vector2(0, 0)) == Vector2(640, 360), "centre honours rect origin")
+
+
+# --------------------------------------------------------------------------
+# TouchControls: synthetic touches in canvas coordinates.
+# --------------------------------------------------------------------------
+
+func _touch(tc: Control, idx: int, pos: Vector2, pressed: bool) -> void:
+	var e := InputEventScreenTouch.new()
+	e.index = idx
+	e.position = pos
+	e.pressed = pressed
+	tc._input(e)
+
+
+func _drag(tc: Control, idx: int, pos: Vector2) -> void:
+	var e := InputEventScreenDrag.new()
+	e.index = idx
+	e.position = pos
+	tc._input(e)
+
+
+func _controls() -> bool:
+	TouchControls.touch_mode = false
+	var tc := TouchControls.new()
+	root.add_child(tc)
+	await process_frame
+	var r: Dictionary = tc.layout_rects(UIStyle.visible_rect(tc))
+	for key in ["steer", "gas", "brake", "nitro", "fire", "menu", "mute"]:
+		check(r.has(key) and r[key] is Rect2, "layout has " + key)
+	var view := UIStyle.visible_rect(tc)
+	var game := Rect2(UIStyle.center_in(view, UIStyle.BASE_SIZE), UIStyle.BASE_SIZE)
+
+	# First touch anywhere turns touch mode on (even on the track area).
+	_touch(tc, 0, game.get_center(), true)
+	_touch(tc, 0, game.get_center(), false)
+	check(TouchControls.touch_mode, "first touch enables touch mode")
+	check(tc.throttle == 0.0 and not tc.nitro, "track-area touch drives nothing")
+
+	# GAS keeps its finger even when the thumb slides off it.
+	var gas: Rect2 = r["gas"]
+	_touch(tc, 1, gas.get_center(), true)
+	check(tc.throttle == 1.0, "gas pressed")
+	_drag(tc, 1, game.get_center())
+	check(tc.throttle == 1.0, "gas held after sliding off")
+	_touch(tc, 1, game.get_center(), false)
+	check(tc.throttle == 0.0, "gas released")
+
+	# GAS + BRAKE together cancel.
+	_touch(tc, 1, gas.get_center(), true)
+	_touch(tc, 2, (r["brake"] as Rect2).get_center(), true)
+	check(tc.throttle == 0.0, "gas + brake = 0")
+	_touch(tc, 1, gas.get_center(), false)
+	check(tc.throttle == -1.0, "brake alone = reverse")
+	_touch(tc, 2, (r["brake"] as Rect2).get_center(), false)
+
+	# NITRO while holding GAS.
+	_touch(tc, 1, gas.get_center(), true)
+	_touch(tc, 3, (r["nitro"] as Rect2).get_center(), true)
+	check(tc.nitro and tc.throttle == 1.0, "nitro + gas together")
+	# Losing focus releases everything.
+	tc.release_all()
+	check(tc.throttle == 0.0 and not tc.nitro, "release_all clears gas and nitro")
+	_touch(tc, 1, gas.get_center(), false)
+	_touch(tc, 3, (r["nitro"] as Rect2).get_center(), false)
+	tc._notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
+	_touch(tc, 1, gas.get_center(), true)
+	tc._notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
+	check(tc.throttle == 0.0, "focus out releases gas")
+	_touch(tc, 1, gas.get_center(), false)
+
+	# Wheel: a quarter turn clockwise from the top.
+	tc.steer_mode = "wheel"
+	var steer: Rect2 = r["steer"]
+	var c := steer.get_center()
+	var rad := steer.size.x * 0.4
+	_touch(tc, 4, c + Vector2(0, -rad), true)
+	for i in range(1, 7):
+		var a := -PI / 2.0 + (PI / 2.0) * i / 6.0
+		_drag(tc, 4, c + Vector2(cos(a), sin(a)) * rad)
+	check(absf(tc.wheel_swept - PI / 2.0) < 0.01, "wheel quarter turn clockwise = PI/2 (got %.3f)" % tc.wheel_swept)
+	check(tc.steering_held, "wheel held")
+	_touch(tc, 4, c + Vector2(rad, 0), false)
+	check(tc.wheel_swept == 0.0 and not tc.steering_held, "wheel springs back on release")
+
+	# Stick: push to the right edge.
+	tc.steer_mode = "stick"
+	_touch(tc, 5, c, true)
+	_drag(tc, 5, c + Vector2(steer.size.x, 0))
+	check(absf(tc.stick.x - 1.0) < 0.01 and absf(tc.stick.y) < 0.01, "stick full right (got %s)" % tc.stick)
+	_touch(tc, 5, c + Vector2(steer.size.x, 0), false)
+	check(tc.stick == Vector2.ZERO, "stick re-centres on release")
+
+	# Phones start in touch mode; the first touch must still be reported (fullscreen).
+	var tc2 := TouchControls.new()
+	root.add_child(tc2)
+	var firsts := [0]
+	tc2.first_touch.connect(func() -> void: firsts[0] += 1)
+	TouchControls.touch_mode = true
+	TouchControls.reset_first_touch()
+	_touch(tc2, 0, game.get_center(), true)
+	_touch(tc2, 0, game.get_center(), false)
+	_touch(tc2, 0, game.get_center(), true)
+	check(firsts[0] == 1, "first_touch fires once even when touch mode was already on (got %d)" % firsts[0])
+	tc2.queue_free()
+
+	# Hidden (menus): touches don't drive.
+	tc.visible = false
+	_touch(tc, 6, gas.get_center(), true)
+	check(tc.throttle == 0.0, "hidden controls ignore touches")
+	_touch(tc, 6, gas.get_center(), false)
+	tc.queue_free()
+	return true
+
+
+func _settings() -> bool:
+	var path := "user://touch_check_settings.cfg"
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	GameSettings.controls = "wheel"
+	GameSettings.muted = false
+	GameSettings.load_from(path)
+	check(GameSettings.controls == "wheel" and not GameSettings.muted, "missing settings file keeps defaults")
+	GameSettings.controls = "stick"
+	GameSettings.muted = true
+	GameSettings.save_to(path)
+	GameSettings.controls = "wheel"
+	GameSettings.muted = false
+	GameSettings.load_from(path)
+	check(GameSettings.controls == "stick" and GameSettings.muted, "settings round-trip")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	GameSettings.controls = "wheel"
+	GameSettings.muted = false
+	return true
+
+
+func _driving() -> bool:
+	InputSetup.setup()
+	var tc := TouchControls.new()
+	root.add_child(tc)
+	await process_frame
+	var r: Dictionary = tc.layout_rects(UIStyle.visible_rect(tc))
+	var car := Car.new()
+	var pi := PlayerInput.new(1, tc)
+
+	# Touchscreen laptop: touch GAS + keyboard steering in the same race.
+	_touch(tc, 1, (r["gas"] as Rect2).get_center(), true)
+	Input.action_press("p1_left")
+	pi.update(car, null, 0.016)
+	check(car.in_throttle == 1.0, "touch gas drives (got %s)" % car.in_throttle)
+	check(car.in_steer == -1.0, "keyboard steering still works with touch (got %s)" % car.in_steer)
+	Input.action_release("p1_left")
+
+	tc.steer_mode = "wheel"
+	tc.wheel_swept = deg_to_rad(60.0)
+	pi.update(car, null, 0.016)
+	check(is_equal_approx(car.in_steer, 0.5), "wheel 60 deg = half right (got %s)" % car.in_steer)
+
+	tc.steer_mode = "stick"
+	tc.wheel_swept = 0.0
+	tc.stick = Vector2(0, 1)
+	car.rotation = 0.0
+	pi.update(car, null, 0.016)
+	check(car.in_steer > 0.99, "stick down while heading right = turn right (got %s)" % car.in_steer)
+
+	_touch(tc, 3, (r["nitro"] as Rect2).get_center(), true)
+	pi.update(car, null, 0.016)
+	check(car.in_nitro, "touch nitro")
+	tc.release_all()
+	pi.update(car, null, 0.016)
+	check(car.in_throttle == 0.0 and not car.in_nitro and car.in_steer == 0.0, "all released")
+
+	# Player 2 never reads touch.
+	var p2 := PlayerInput.new(2)
+	var car2 := Car.new()
+	p2.update(car2, null, 0.016)
+	check(car2.in_throttle == 0.0, "P2 unaffected")
+	car.free()
+	car2.free()
+	tc.queue_free()
+	return true
+
+
+func _menu() -> bool:
+	var saved := GameSettings.controls
+	GameSettings.controls = "wheel"
+	var menu := MainMenu.new()
+	root.add_child(menu)
+	await process_frame
+	await process_frame
+	check(menu._controls_btn.text == "CONTROLS:  WHEEL  >", "controls row shows wheel (got '%s')" % menu._controls_btn.text)
+	check(not "▸" in menu._track_btn.text, "no glyphs the web font lacks")
+	check(menu._play2.visible, "2P shown on desktop")
+	menu.apply_touch_mode()
+	check(not menu._play2.visible, "2P hidden in touch mode")
+	check(menu._play1.custom_minimum_size.y >= 56.0, "touch buttons are tall")
+	check("GAS" in menu._help.text, "touch help text")
+	menu._controls_btn.pressed.emit()
+	check(GameSettings.controls == "stick" and menu._controls_btn.text == "CONTROLS:  STICK  >", "controls cycle to stick")
+	menu._controls_btn.pressed.emit()
+	check(GameSettings.controls == "wheel", "controls cycle back to wheel")
+	check(not menu._ios_hint.visible, "no iPhone hint off iOS")
+	GameSettings.controls = saved
+	GameSettings.save_to()
+	menu.queue_free()
+	var fin := FinishScreen.new()
+	root.add_child(fin)
+	await process_frame
+	fin.apply_touch_mode()
+	check(fin._rematch.custom_minimum_size.y >= 56.0, "results buttons tall in touch mode")
+	fin.queue_free()
+	return true
+
+
+func _web_app() -> bool:
+	check(RotateOverlay.should_show(Rect2(0, 0, 720, 1280), true), "portrait phone shows rotate prompt")
+	check(not RotateOverlay.should_show(Rect2(0, 0, 1560, 720), true), "landscape phone: no prompt")
+	check(not RotateOverlay.should_show(Rect2(0, 0, 720, 1280), false), "tall desktop window without touch: no prompt")
+	var ov := RotateOverlay.new()
+	root.add_child(ov)
+	ov.set_shown(true)
+	check(ov.visible and ov.mouse_filter == Control.MOUSE_FILTER_STOP, "shown overlay blocks taps to the menu below")
+	ov.set_shown(false)
+	check(not ov.visible and ov.mouse_filter == Control.MOUSE_FILTER_IGNORE, "hidden overlay lets taps through")
+	ov.queue_free()
+	var cfg := ConfigFile.new()
+	check(cfg.load("res://export_presets.cfg") == OK, "export presets load")
+	var o := "preset.0.options"
+	check(cfg.get_value(o, "progressive_web_app/enabled", false) == true, "PWA enabled")
+	check(cfg.get_value(o, "progressive_web_app/display", -1) == 0, "PWA display fullscreen")
+	check(cfg.get_value(o, "progressive_web_app/orientation", -1) == 1, "PWA orientation landscape")
+	for key in ["icon_144x144", "icon_180x180", "icon_512x512"]:
+		var path: String = cfg.get_value(o, "progressive_web_app/" + key, "")
+		check(path != "" and FileAccess.file_exists(path), "PWA %s exists (%s)" % [key, path])
+	check(ProjectSettings.get_setting("application/config/icon", "") == "res://icons/icon_512.png", "project icon (iPhone home screen) is the game icon")
+	check(not WebShell.is_standalone(), "not standalone off the web")
+	WebShell.request_fullscreen(root)   # no-op off the web; must not error
+	return true

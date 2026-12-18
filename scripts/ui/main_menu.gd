@@ -1,9 +1,10 @@
 class_name MainMenu
 extends Control
-## Title menu: Play 1P / Play 2P, track select, laps, sound.
+## Title menu: Play 1P / Play 2P, track select, laps, controls, sound.
 
 signal play_requested(humans: int)
 signal track_changed(index: int)
+signal sound_toggled
 
 var track_index: int = 0
 var laps: int = GameConfig.DEFAULT_LAPS
@@ -14,6 +15,14 @@ var _laps_btn: Button
 var _sound_btn: Button
 var _desc: Label
 var _play1: Button
+var _play2: Button
+var _controls_btn: Button
+var _help: Label
+var _ios_hint: Label
+var _panel: PanelContainer
+
+const KEYS_HELP := "P1: W A S D  drive  ·  L-Shift / Space  nitro\nP2: Arrow keys  drive  ·  R-Shift / Enter  nitro\nM: mute  ·  Esc: back to menu"
+const TOUCH_HELP := "Left thumb: steer  ·  Right thumb: GAS / BRAKE / NITRO\nTop-left buttons: back to menu  ·  sound"
 
 
 func _ready() -> void:
@@ -37,24 +46,34 @@ func _ready() -> void:
 	box.add_child(HSeparator.new())
 
 	_play1 = _button(box, "PLAY 1P  vs 3 CPU", func() -> void: play_requested.emit(1))
-	_button(box, "PLAY 2P  vs 2 CPU", func() -> void: play_requested.emit(2))
+	_play2 = _button(box, "PLAY 2P  vs 2 CPU", func() -> void: play_requested.emit(2))
 	_track_btn = _button(box, "", _cycle_track)
 	_desc = UIStyle.label("", 13, Color("bfae8f"))
 	_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_desc.custom_minimum_size = Vector2(400, 36)
 	box.add_child(_desc)
 	_laps_btn = _button(box, "", _cycle_laps)
+	_controls_btn = _button(box, "", _cycle_controls)
 	_sound_btn = _button(box, "", _toggle_sound)
 
 	box.add_child(HSeparator.new())
-	var help := UIStyle.label(
-		"P1: W A S D  drive  ·  L-Shift / Space  nitro\nP2: Arrow keys  drive  ·  R-Shift / Enter  nitro\nM: mute  ·  Esc: back to menu", 13, Color("d8c3a0"))
-	box.add_child(help)
+	_help = UIStyle.label(KEYS_HELP, 13, Color("d8c3a0"))
+	box.add_child(_help)
+	_ios_hint = UIStyle.label("iPhone: tap Share, then Add to Home Screen, to play fullscreen", 13, Color("ffd84a"))
+	_ios_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_ios_hint.visible = WebShell.is_ios() and not WebShell.is_standalone()
+	box.add_child(_ios_hint)
+	_panel = panel
 	_refresh()
-	# Centre after layout.
+	# Centre after layout, and again whenever the window changes shape.
+	get_viewport().size_changed.connect(_recentre)
 	await get_tree().process_frame
-	panel.position = (Vector2(1280, 720) - panel.size) * 0.5
+	_recentre()
 	grab()
+
+
+func _recentre() -> void:
+	_panel.position = UIStyle.center_in(UIStyle.visible_rect(self), _panel.size)
 
 
 func grab() -> void:
@@ -84,13 +103,31 @@ func _cycle_laps() -> void:
 
 
 func _toggle_sound() -> void:
-	Sfx.toggle_mute()
+	sound_toggled.emit()
+
+
+func _cycle_controls() -> void:
+	GameSettings.controls = "stick" if GameSettings.controls == "wheel" else "wheel"
+	GameSettings.save_to()
 	_refresh()
 
 
+## Phones: bigger buttons, touch help, and no 2-player (one screen, one player).
+func apply_touch_mode() -> void:
+	_play2.visible = false
+	for b in [_play1, _track_btn, _laps_btn, _controls_btn, _sound_btn]:
+		b.custom_minimum_size.y = 56.0
+		b.add_theme_font_size_override("font_size", 22)
+	_help.text = TOUCH_HELP
+	_panel.reset_size()
+	await get_tree().process_frame
+	_recentre()
+
+
 func _refresh() -> void:
-	_track_btn.text = "TRACK:  %s  ▸" % track_names[track_index]
+	_track_btn.text = "TRACK:  %s  >" % track_names[track_index]
 	var t := TrackData.load_from_file(GameConfig.TRACKS[track_index])
 	_desc.text = t.description
-	_laps_btn.text = "LAPS:  %d  ▸" % laps
-	_sound_btn.text = "SOUND:  %s" % ("OFF" if Sfx.muted else "ON")
+	_laps_btn.text = "LAPS:  %d  >" % laps
+	_controls_btn.text = "CONTROLS:  %s  >" % GameSettings.controls.to_upper()
+	_sound_btn.text = "SOUND:  %s" % ("OFF" if GameSettings.muted else "ON")

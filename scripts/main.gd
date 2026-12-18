@@ -7,6 +7,7 @@ extends Node
 ##   --demo=<seconds>  Plays an AI-driven 2P race on track --track=<i> then quits.
 ##                     Pair with --write-movie to record gameplay footage, or with
 ##                     --audio-render=<file.wav> to write just its sound (works headless).
+##   --touch           Starts in touch mode (phone layout) without touching the screen.
 
 enum Mode { MENU, RACE, RESULTS }
 
@@ -24,10 +25,18 @@ var _hud: RaceHUD
 var _menu: MainMenu
 var _results: FinishScreen
 var _dim: ColorRect
+var _touch: TouchControls
+var _rotate: RotateOverlay
+var _update_waiting: bool = false   ## A newer web build is ready; applied at the menu.
+## Applies a waiting web update (reloads the page); swapped out by the autotest.
+var _pwa_update: Callable = JavaScriptBridge.pwa_update
 
 
 func _ready() -> void:
 	InputSetup.setup()
+	GameSettings.load_from()
+	if GameSettings.muted:
+		Sfx.set_muted(true)
 	_ui = CanvasLayer.new()
 	_ui.layer = 10
 	add_child(_ui)
@@ -38,6 +47,27 @@ func _ready() -> void:
 	_dim.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_ui.add_child(_dim)
+	_touch = TouchControls.new()
+	_touch.visible = false
+	_touch.muted = Sfx.muted
+	_touch.menu_pressed.connect(func() -> void:
+		if mode != Mode.MENU:
+			show_menu())
+	_touch.mute_pressed.connect(toggle_mute)
+	_touch.touch_mode_started.connect(_on_touch_mode_started)
+	_touch.first_touch.connect(func() -> void: WebShell.request_fullscreen(self))
+	_ui.add_child(_touch)
+	# Own layer so it covers menus and results too.
+	var top := CanvasLayer.new()
+	top.layer = 50
+	add_child(top)
+	_rotate = RotateOverlay.new()
+	top.add_child(_rotate)
+	if OS.has_feature("web"):
+		# The installed web app caches the game: pick up new deploys, but never mid-race.
+		JavaScriptBridge.pwa_update_available.connect(_on_web_update)
+		if JavaScriptBridge.pwa_needs_update():
+			_on_web_update()
 	_menu = MainMenu.new()
 	_ui.add_child(_menu)
 	_results = FinishScreen.new()
@@ -46,10 +76,14 @@ func _ready() -> void:
 
 	_menu.play_requested.connect(start_race)
 	_menu.track_changed.connect(_on_track_changed)
+	_menu.sound_toggled.connect(toggle_mute)
 	_results.rematch_requested.connect(func() -> void: start_race(last_humans))
 	_results.menu_requested.connect(show_menu)
 
 	var args := OS.get_cmdline_user_args()
+	if "--touch" in args or WebShell.is_mobile():
+		TouchControls.touch_mode = true
+		_on_touch_mode_started.call_deferred()
 	for a in args:
 		if a == "--autotest":
 			_run_autotest.call_deferred()
@@ -77,9 +111,11 @@ func show_menu() -> void:
 	_menu.visible = true
 	_dim.visible = true
 	_hud.visible = false
+	_touch.visible = false
 	Sfx.silence_engines()
 	_new_race(0, laps, true)
 	_menu.grab()
+	_apply_waiting_update()
 
 
 func start_race(humans: int) -> void:
@@ -91,6 +127,8 @@ func start_race(humans: int) -> void:
 	_results.visible = false
 	_dim.visible = false
 	_hud.visible = true
+	_touch.steer_mode = GameSettings.controls
+	_touch.visible = true
 	get_viewport().gui_release_focus()
 	_new_race(humans, laps, false)
 	_hud.bind(race)
@@ -103,7 +141,7 @@ func _new_race(humans: int, lap_count: int, attract: bool) -> void:
 	race = RaceScene.instantiate()
 	add_child(race)
 	move_child(race, 0)
-	race.setup(GameConfig.TRACKS[track_index], humans, lap_count, attract)
+	race.setup(GameConfig.TRACKS[track_index], humans, lap_count, attract, null if attract else _touch)
 	if demo_humans:
 		for car in race.cars:
 			if car.is_human:
@@ -118,6 +156,7 @@ func _on_race_finished(results: Array, which: Race) -> void:
 		_new_race(0, laps, true)  # loop the demo
 		return
 	mode = Mode.RESULTS
+	_touch.visible = false
 	Sfx.silence_engines()
 	_hud.visible = true
 	_dim.visible = true
@@ -130,10 +169,39 @@ func _on_track_changed(i: int) -> void:
 		_new_race(0, laps, true)
 
 
+## Mute/unmute from any control (M key, menu row, touch button) and remember it.
+func toggle_mute() -> void:
+	Sfx.toggle_mute()
+	GameSettings.muted = Sfx.muted
+	GameSettings.save_to()
+	_touch.muted = Sfx.muted
+	_menu._refresh()
+
+
+## A newer web build is waiting. Apply it the next time the player comes back to
+## the menu, so the page never reloads mid-race or while they pick a track.
+func _on_web_update() -> void:
+	_update_waiting = true
+
+
+func _apply_waiting_update() -> void:
+	if not _update_waiting:
+		return
+	# Reloads the page on success; if it can't, stay on this build.
+	if _pwa_update.call() != OK:
+		_update_waiting = false
+
+
+func _on_touch_mode_started() -> void:
+	_rotate.refresh()
+	_hud.queue_redraw()
+	_menu.apply_touch_mode()
+	_results.apply_touch_mode()
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("toggle_mute"):
-		Sfx.toggle_mute()
-		_menu._refresh()
+		toggle_mute()
 	elif event.is_action_pressed("back_to_menu") and mode != Mode.MENU:
 		show_menu()
 
@@ -142,8 +210,42 @@ func _unhandled_input(event: InputEvent) -> void:
 # Self tests
 # --------------------------------------------------------------------------
 
-func _run_autotest() -> void:
+## Web update flow, with the browser call replaced by a counter.
+func _check_web_update_path() -> bool:
 	var ok := true
+	var calls := [0]
+	var result := [OK]
+	_pwa_update = func() -> Error:
+		calls[0] += 1
+		return result[0]
+	# An update found while in the menu must not reload under the player's finger.
+	show_menu()
+	_on_web_update()
+	if calls[0] != 0 or not _update_waiting:
+		print("   FAIL: update applied while browsing the menu")
+		ok = false
+	# Back from a race: the menu is fully shown, then the update is applied.
+	start_race(1)
+	show_menu()
+	if calls[0] != 1 or mode != Mode.MENU or not _menu.visible or _touch.visible or _hud.visible:
+		print("   FAIL: returning to the menu with an update waiting (calls=%d menu=%s)" % [calls[0], _menu.visible])
+		ok = false
+	# A failed update must not leave the game stuck: stay on this build.
+	_update_waiting = true
+	result[0] = FAILED
+	start_race(1)
+	show_menu()
+	if _update_waiting or not _menu.visible:
+		print("   FAIL: failed update left the game stuck")
+		ok = false
+	_pwa_update = JavaScriptBridge.pwa_update
+	_update_waiting = false
+	print("[autotest] web update path: ", "ok" if ok else "FAIL")
+	return ok
+
+
+func _run_autotest() -> void:
+	var ok := _check_web_update_path()
 	_menu.visible = false
 	for i in GameConfig.TRACKS.size():
 		track_index = i

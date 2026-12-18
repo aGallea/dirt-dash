@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  GODOT_VERSION: "4.5"
+  GODOT_VERSION: "4.8"
 
 jobs:
   build:
@@ -54,6 +54,12 @@ jobs:
 
       - name: Self-test (AI races on every track + input check)
         run: ~/godot/godot --headless --path . --fixed-fps 60 -- --autotest
+
+      - name: Touch controls check
+        # A script error still exits 0 in Godot, so require the PASS line.
+        run: |
+          ~/godot/godot --headless --path . -s res://scripts/dev/touch_check.gd | tee touch_check.log
+          grep -q '\[touch_check\] PASS' touch_check.log
 
       - name: Export web build
         run: |

@@ -61,6 +61,8 @@ func _draw() -> void:
 
 func _draw_ground() -> void:
 	var view := Rect2(Vector2.ZERO, Vector2(1280, 720))
+	# Plain margin for screens wider or taller than 16:9 (phones, odd windows).
+	draw_rect(view.grow(1200.0), track.background)
 	_draw_background(view)
 	var hw := track.half_width
 	var n := track.points.size()

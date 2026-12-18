@@ -37,7 +37,7 @@ var _end_timer: float = -1.0
 var _last_beep: int = -1
 
 
-func setup(track_path: String, humans: int, laps: int, attract: bool = false) -> void:
+func setup(track_path: String, humans: int, laps: int, attract: bool = false, touch: TouchControls = null) -> void:
 	track = TrackData.load_from_file(track_path)
 	total_laps = laps
 	human_count = humans
@@ -97,7 +97,7 @@ func setup(track_path: String, humans: int, laps: int, attract: bool = false) ->
 		_car_layer.add_child(car)
 		car.setup(i, human, i + 1 if human else 0)
 		if human:
-			car.driver = PlayerInput.new(i + 1)
+			car.driver = PlayerInput.new(i + 1, touch if i == 0 else null)
 		else:
 			car.driver = AIDriver.new(rng.randf_range(0.86, 0.98) if not attract else rng.randf_range(0.9, 0.98), rng.randi())
 		var grid_pos := 3 - i if humans > 0 else i

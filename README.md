@@ -5,7 +5,8 @@
 
 A single-screen, top-down retro dirt-track racer for **Godot 4.x**, written in GDScript. It's inspired by
 top-down arcade off-road racers like *GeneRally* and *Super Off Road*. It uses no image or audio
-files: the track, cars, particles and every sound are generated in code.
+files: the track, cars, particles and every sound are generated in code. (The only PNGs are the
+home-screen icons, and a script draws those too.)
 
 Tracks have **height**: hills and jump ramps launch the cars into the air. They also have
 **bridges** that cross over the road below, **tunnels** through mountains, and **ice**.
@@ -36,6 +37,11 @@ Tracks have **height**: hills and jump ramps launch the cars into the air. They 
 **▶ https://agallea.github.io/dirt-dash/**. Click the game once so it gets keyboard focus and sound,
 then press Enter to start.
 
+**On a phone:** open the same link and hold the phone sideways. The first tap switches to fullscreen
+(Android and most browsers). On an iPhone, Safari can't make a page fullscreen, so tap **Share → Add to
+Home Screen** and launch Dirt Dash from the home screen instead: it opens fullscreen in landscape. The
+installed game caches itself for offline play and picks up new versions automatically back at the menu.
+
 The link works once GitHub Pages is turned on for the repo (see below). After that, every push to `main`
 rebuilds and redeploys the game through `.github/workflows/deploy-web.yml`. That workflow also runs
 the self-test, and each run attaches a downloadable `dirt-dash-web` build.
@@ -53,7 +59,7 @@ run, zip the files inside it, and upload the zip to a new itch.io project as an 
 </details>
 
 The web build is single-threaded (`variant/thread_support=false`), so it runs on any static host without
-special COOP/COEP headers. To build it locally, install the Godot 4.5 export templates
+special COOP/COEP headers. To build it locally, install the Godot 4.8 export templates
 (**Editor → Manage Export Templates**) and run:
 
 ```bash
@@ -63,7 +69,7 @@ cd build/web && python3 -m http.server 8000   # then open http://localhost:8000
 
 ## Running it
 
-1. Install **Godot 4.3 or newer**. I tested on 4.5 stable; the standard build works and you don't need .NET.
+1. Install **Godot 4.8** (the project and CI use 4.8 stable); the standard build works and you don't need .NET.
 2. In the Project Manager, click **Import**, pick `project.godot` in this folder, then **Import & Edit**.
 3. Press **F5** (Play). The window is 1280×720 and resizes cleanly.
 
@@ -73,6 +79,8 @@ From the command line:
 godot --path .                                   # play
 godot --headless --path . --fixed-fps 60 -- --autotest   # self-test: AI races on every track + input check
 godot --headless --path . -s res://scripts/dev/track_check.gd  # track geometry check
+godot --headless --path . -s res://scripts/dev/touch_check.gd  # touch controls + steering check
+godot --path . -- --touch                        # play with the phone layout on a desktop
 ```
 
 ### Recording gameplay footage
@@ -105,6 +113,21 @@ godot --headless --path . -- --demo=14 --track=0 --audio-render=/tmp/race.wav
 * Menu: **Play 1P** (vs 3 CPU), **Play 2P** (vs 2 CPU), **Track** (cycles through the tracks),
   **Laps** (3/5/7/10, default 5) and **Sound**.
 * Each car starts with 3 nitro pips and gets one back for every lap it completes.
+
+### Touch (phones and tablets)
+
+On a phone the game opens in the touch layout (and switches to it on any device at the first touch):
+
+* **Left thumb: steering.** Choose it in the menu with **Controls**:
+  * **Wheel** (default): turn it like a steering wheel. It steers like the keyboard (relative to the
+    car) and springs back to centre when you let go.
+  * **Stick**: point where you want the car to go on screen; the car turns toward that direction.
+* **Right thumb:** **GAS**, **BRAKE** (hold to reverse) and **NITRO**. Steer and accelerate at the same
+  time; a thumb that slides off a button keeps it pressed until you lift it.
+* Top left: **◀** back to the menu, and the speaker button to mute.
+* Touch play is single-player (Play 2P is hidden on phones). The Controls and Sound choices are saved
+  between visits.
+* Hold the phone sideways; in portrait the game asks you to rotate it.
 
 ## Tuning the drift feel
 
@@ -168,7 +191,7 @@ as a ring in their colour. Cars at different heights don't collide.
 ## Project layout
 
 ```
-project.godot            1280x720, Compatibility renderer, autoload "Sfx"
+project.godot            1280x720 (stretches sideways on wider screens), Compatibility renderer, autoload "Sfx"
 scenes/  Main.tscn       game flow root (scripts/main.gd)
          Race.tscn       race manager (scripts/race.gd)
          Car.tscn        car: the place to tune handling exports
@@ -177,7 +200,10 @@ scripts/ main.gd         menu (with an attract-mode race behind it) -> race -> r
                          3-2-1-GO countdown, hitstop, camera shake, particle bursts
          car.gd          arcade drift physics, procedural car drawing, dust/flame particles
          ai_driver.gd    look-ahead steering, corner braking, line offset, avoidance, nitro, unstuck
-         player_input.gd keyboard -> car inputs
+         player_input.gd keyboard (+ touch for player 1) -> car inputs
+         touch_steer.gd  wheel / stick -> steering value
+         game_settings.gd  saved settings (controls, sound)
+         web_shell.gd    browser helpers: fullscreen, phone / installed-app detection
          input_setup.gd  InputMap for both players (left/right Shift are told apart)
          track_data.gd   loads tracks/*.json, Catmull-Rom spline, projection/surface/lap queries
          track_renderer.gd  static procedural track art in two layers: ground (surface, hill shading,
@@ -185,8 +211,12 @@ scripts/ main.gd         menu (with an attract-mode race behind it) -> race -> r
          skid_layer.gd   persistent skid marks in a SubViewport that is never cleared
          audio_synth.gd  AudioStreamGenerator synth: geared engines, gravel, beeps, chime, thud, whoosh
          game_config.gd  track list, car colours, lap options
-         ui/             hud.gd, main_menu.gd, finish_screen.gd, ui_style.gd
+         ui/             hud.gd, main_menu.gd, finish_screen.gd, ui_style.gd,
+                         touch_controls.gd (on-screen wheel/stick + buttons), rotate_overlay.gd
          dev/track_check.gd  geometry validator
+         dev/touch_check.gd  touch controls, steering, settings and menu checks
+         dev/make_icons.gd   draws icons/ (home-screen and window icons)
+icons/   icon_144.png, icon_180.png, icon_512.png (generated)
 tracks/  red_canyon.json, switchback_ridge.json, overpass_eight.json, frostbite_pass.json
 ```
 

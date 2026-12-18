@@ -2,6 +2,20 @@ class_name UIStyle
 extends RefCounted
 ## Tiny helper for the chunky retro look shared by menus.
 
+## The game world is 1280x720; wider or taller screens see extra margin around it.
+const BASE_SIZE := Vector2(1280, 720)
+
+
+## The part of the screen currently visible, in canvas coordinates.
+static func visible_rect(node: CanvasItem) -> Rect2:
+	return node.get_viewport_rect()
+
+
+## Top-left position that centres a box of `size` inside `rect`.
+static func center_in(rect: Rect2, size: Vector2) -> Vector2:
+	return rect.position + (rect.size - size) * 0.5
+
+
 static func panel_box(bg: Color = Color(0.09, 0.07, 0.05, 0.92), border: Color = Color("d9772f")) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = bg
