@@ -113,6 +113,12 @@ func start_online(start_at_ms: int, clock: Callable) -> void:
 func set_owner_ai(is_host: bool) -> void:
 	online_host = is_host
 	if not is_host:
+		# Someone else drives the computer cars now: show theirs.
+		for car in cars:
+			if car.owner_pid == "" and car.local and not car.gone:
+				car.local = false
+				car.driver = null
+				remote_buffers[car.car_index] = SnapshotBuffer.new()
 		return
 	for car in cars:
 		if car.owner_pid != "" or car.local or car.gone:
@@ -369,7 +375,9 @@ func _collide_remote(mine: Car, other: Car) -> void:
 	var buf: SnapshotBuffer = remote_buffers.get(other.car_index)
 	if buf == null or other.net_stale:
 		return
-	var now := race_ms() + net_rtt_ms / 2
+	# The shared race clock already says "now" on every device: no latency
+	# correction on top (that would count the delay twice).
+	var now := race_ms()
 	if buf.is_stale(now):
 		return
 	var pose := buf.extrapolated(now)
@@ -399,7 +407,7 @@ func apply_bump(d: Dictionary) -> void:
 	if target < 0 or target >= cars.size() or source < 0 or source >= cars.size():
 		return
 	var car := cars[target]
-	if not car.local or not _bumps.should_apply_remote(target, source, race_ms()):
+	if not car.local or not _bumps.should_apply_remote(target, source, int(d.get("race_ms", race_ms())), race_ms()):
 		return
 	var dv: Vector2 = d["impulse"]
 	bumps_taken += 1
@@ -771,7 +779,8 @@ func online_results(finishes: Array) -> Array:
 		times[int(f["car"])] = float(f["time"])
 	var order: Array[Car] = []
 	for car in cars:
-		if not car.gone:
+		# Players who left are dropped, unless they had already finished.
+		if not car.gone or times.has(car.car_index):
 			order.append(car)
 	order.sort_custom(func(a: Car, b: Car) -> bool:
 		var ta := times.has(a.car_index)
@@ -787,7 +796,8 @@ func online_results(finishes: Array) -> Array:
 		res.append({
 			"place": i + 1,
 			"car": car.car_index,
-			"name": car.display_name if car.display_name != "" else GameConfig.CAR_NAMES[car.car_index],
+			"name": (car.display_name if car.display_name != "" else GameConfig.CAR_NAMES[car.car_index]) \
+					+ (" (left)" if car.gone else ""),
 			"you": car.is_you,
 			"online": true,
 			"color": car.body_color,

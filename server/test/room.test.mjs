@@ -7,7 +7,7 @@ const ALPHA = "ABCDEFGHJKMNPQRSTUVWXYZ";
 const code = () => Array.from({ length: 4 }, () => ALPHA[Math.floor(Math.random() * ALPHA.length)]).join("");
 
 /** Opens a socket, says hello and collects messages. */
-async function connect(room, { create = false, name = "P", v = 1, pid } = {}) {
+async function connect(room, { create = false, name = "P", v = 1, pid, token, hello: sayHello = true } = {}) {
   const ws = new WebSocket(`${RELAY}/room/${room}${create ? "?create=1" : ""}`);
   ws.binaryType = "arraybuffer";
   const box = [];
@@ -20,7 +20,8 @@ async function connect(room, { create = false, name = "P", v = 1, pid } = {}) {
   await new Promise((res, rej) => { ws.addEventListener("open", res); ws.addEventListener("error", rej); });
   const hello = { t: "hello", v, name };
   if (pid) hello.pid = pid;
-  ws.send(JSON.stringify(hello));
+  if (token) hello.token = token;
+  if (sayHello) ws.send(JSON.stringify(hello));
   const c = {
     ws, box,
     send: (m) => ws.send(JSON.stringify(m)),
@@ -38,6 +39,10 @@ async function connect(room, { create = false, name = "P", v = 1, pid } = {}) {
     /** Last lobby message received within ms. */
     latestLobby: async (ms = 300) => { await sleep(ms); const l = box.filter((m) => m.t === "lobby"); return l[l.length - 1]; },
     close: () => ws.close(),
+    closed: () => new Promise((res) => {
+      if (ws.readyState === WebSocket.CLOSED) res();
+      else ws.addEventListener("close", res);
+    }),
   };
   return c;
 }
@@ -182,7 +187,7 @@ test("lobby grace keeps host", async () => {
   assert.equal(l.players.find((p) => p.pid === hw.pid).connected, false);
   assert.equal(l.host, hw.pid);
   await sleep(700);
-  const back = await connect(r, { name: "Asaf", pid: hw.pid });
+  const back = await connect(r, { name: "Asaf", pid: hw.pid, token: hw.token });
   const bw = await back.next("welcome");
   assert.equal(bw.pid, hw.pid);
   l = await d.next("lobby");
@@ -254,5 +259,110 @@ test("explicit leave drops immediately", async () => {
   const t0 = Date.now();
   await host.next("dropped", 1000);
   assert.ok(Date.now() - t0 < 900);
+  host.close();
+});
+
+test("rejoin needs the secret token, which nobody else sees", async () => {
+  const { r, host, hw, others: [d] } = await room(2);
+  assert.equal(typeof hw.token, "string");
+  assert.ok(hw.token.length >= 16);
+  const l = await connect(r, { name: "Spy" });
+  const lw = await l.next("welcome");
+  assert.ok(lw.players.every((p) => !("token" in p)), "lobby shows no tokens");
+  // Someone who knows the host's public id but not the token gets a new place.
+  const thief = await connect(r, { name: "Thief", pid: hw.pid });
+  const tw = await thief.next("welcome");
+  assert.notEqual(tw.pid, hw.pid);
+  await sleep(200);
+  assert.equal(host.ws.readyState, WebSocket.OPEN, "real host not kicked");
+  assert.equal(tw.host, hw.pid);
+  host.close(); d.close(); l.close(); thief.close();
+});
+
+test("relay ends the race by itself after the first finish", async () => {
+  const { host, others: [d] } = await room(2);
+  host.send({ t: "start" });
+  await d.next("start");
+  d.send({ t: "finish", car: 1, time: 20.0 });
+  // Nobody sends end (the host's game is gone): FINISH_END_MS is 4000 in tests.
+  const e = await d.next("ended", 6000);
+  assert.deepEqual(e.finishes, [{ car: 1, time: 20.0 }]);
+  host.close(); d.close();
+});
+
+test("race ends when every player on the grid is gone", async () => {
+  const { r, host, others: [d] } = await room(2);
+  host.send({ t: "start" });
+  await d.next("start");
+  const late = await connect(r, { name: "Late" });
+  await late.next("welcome");
+  host.close(); d.close();
+  const e = await late.next("ended", 3000);
+  assert.deepEqual(e.finishes, []);
+  const l = await late.latestLobby(300);
+  assert.equal(l.phase, "lobby");
+  assert.equal(l.players.length, 1);
+  late.close();
+});
+
+test("a silent host hands over to a player who is still racing", async () => {
+  const { host, hw, others: [d] } = await room(2);
+  host.send({ t: "start" });
+  const s = await d.next("start");
+  // The host's game stops (tab hidden); the socket stays open. d keeps racing.
+  const timer = setInterval(() => d.ws.send(new Uint8Array([1, 0, 0, 0, 0])), 100);
+  const h = await d.next("host", s.start_at - Date.now() + 3000);
+  clearInterval(timer);
+  assert.equal(h.pid, d.w.pid);
+  assert.notEqual(h.pid, hw.pid);
+  host.close(); d.close();
+});
+
+test("oversized binary frames are not forwarded", async () => {
+  const { host, others: [d] } = await room(2);
+  host.ws.send(new Uint8Array(600));
+  host.ws.send(new Uint8Array([7, 7]));
+  const b = await d.next("binary");
+  assert.deepEqual([...b.data], [7, 7]);
+  host.close(); d.close();
+});
+
+test("a flooding socket is closed", async () => {
+  const { host, others: [d] } = await room(2);
+  for (let i = 0; i < 300; i++) host.ws.send(new Uint8Array([1]));
+  await Promise.race([host.closed(), sleep(3000)]);
+  assert.equal(host.ws.readyState, WebSocket.CLOSED);
+  await sleep(200);
+  assert.ok(d.box.filter((m) => m.t === "binary").length < 120, "most of the flood is not forwarded");
+  d.close();
+});
+
+test("finish only for your own car (or the host's computer cars)", async () => {
+  const { host, others: [d] } = await room(2);
+  host.send({ t: "settings", fill: 4 });
+  await d.next("lobby");
+  host.send({ t: "start" });
+  await d.next("start");
+  d.send({ t: "finish", car: 0, time: 1.0 });     // someone else's car
+  d.send({ t: "finish", car: 2, time: 2.0 });     // a computer car, but d isn't host
+  d.send({ t: "finish", car: 99, time: 3.0 });    // no such car
+  d.send({ t: "finish", car: 1, time: 1e12 });    // absurd time
+  host.send({ t: "finish", car: 3, time: 40.0 }); // host reports a computer car
+  d.send({ t: "finish", car: 1, time: 41.0 });
+  await sleep(200);
+  host.send({ t: "end" });
+  const e = await d.next("ended");
+  assert.deepEqual(e.finishes, [{ car: 3, time: 40.0 }, { car: 1, time: 41.0 }]);
+  host.close(); d.close();
+});
+
+test("a socket that never says hello is closed", async () => {
+  const r = code();
+  const host = await connect(r, { create: true, name: "H" });
+  await host.next("welcome");
+  const idle = await connect(r, { hello: false });
+  await Promise.race([idle.closed(), sleep(3000)]);
+  // The relay sent its close (CLOSING here, or fully CLOSED).
+  assert.ok(idle.ws.readyState >= WebSocket.CLOSING, `still open (${idle.ws.readyState})`);
   host.close();
 });

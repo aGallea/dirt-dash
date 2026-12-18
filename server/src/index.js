@@ -8,6 +8,18 @@ const MAX_PLAYERS = 10;
 const MAX_CARS = 10;
 const NAME_MAX = 12;
 const START_LEAD_MS = 5000;
+// Abuse limits: a race state frame is at most ~350 bytes (10 cars).
+const MAX_BINARY = 512;
+const RATE_WINDOW_MS = 1000;
+const RATE_MAX = 60;           // messages per socket per window (a racer sends ~16)
+const MAX_RACE_TIME = 3600;    // seconds
+// Defaults for timings the tests shorten (wrangler vars).
+const DEFAULTS = {
+  FINISH_END_MS: 32000,    // backstop: end the race this long after the first finish
+  LAP_CAP_MS: 180000,      // backstop: a race can't run longer than laps x this
+  HOST_SILENT_MS: 3000,    // a racing host silent this long hands over
+  JOIN_TIMEOUT_MS: 10000,  // a socket must say hello within this
+};
 
 export default {
   async fetch(request, env) {
@@ -25,6 +37,13 @@ export class Room extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     this.room = null;
+    this.heard = new Map();   // pid -> last message time (in memory)
+    this.rate = new Map();    // socket -> {start, n}
+  }
+
+  num(name) {
+    const v = Number(this.env[name]);
+    return Number.isFinite(v) ? v : DEFAULTS[name];
   }
 
   grace(kind) {
@@ -46,14 +65,24 @@ export class Room extends DurableObject {
     const create = new URL(request.url).searchParams.get("create") === "1";
     const [client, server] = Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(server);
-    server.serializeAttachment({ pid: null, create });
+    server.serializeAttachment({ pid: null, create, at: Date.now() });
+    await this.load();
+    await this.scheduleAlarm();   // closes it if it never says hello
     return new Response(null, { status: 101, webSocket: client });
   }
 
   async webSocketMessage(ws, message) {
     const att = ws.deserializeAttachment() ?? {};
+    if (this.flooding(ws)) {
+      try { ws.close(1008, "flood"); } catch { /* closing */ }
+      return;
+    }
+    if (att.pid) this.heard.set(att.pid, Date.now());
     if (typeof message !== "string") {
-      if (att.pid) this.forward(ws, message);
+      if (att.pid && message.byteLength <= MAX_BINARY) {
+        this.forward(ws, message);
+        await this.checkHost(att.pid);
+      }
       return;
     }
     let msg;
@@ -81,13 +110,20 @@ export class Room extends DurableObject {
       case "start":
         if (isHost && room.phase === "lobby") await this.start(room);
         break;
-      case "finish":
-        if (room.phase === "racing" && Number.isInteger(msg.car) && typeof msg.time === "number"
-            && room.finishes[msg.car] === undefined) {
-          room.finishes[msg.car] = msg.time;
-          await this.save();
+      case "finish": {
+        if (room.phase !== "racing" || !Number.isInteger(msg.car)) break;
+        const slot = (room.grid ?? []).find((g) => g.car === msg.car);
+        const mine = slot && (slot.pid === me.pid || (slot.pid === null && isHost));
+        const t = msg.time;
+        if (!mine || typeof t !== "number" || !Number.isFinite(t) || t <= 0 || t > MAX_RACE_TIME) break;
+        if (room.finishes[msg.car] !== undefined) break;
+        if (Object.keys(room.finishes).length === 0) {
+          room.endAt = Math.min(room.endAt, Date.now() + this.num("FINISH_END_MS"));
         }
+        room.finishes[msg.car] = t;
+        await this.save();
         break;
+      }
       case "end":
         if (isHost && room.phase === "racing") await this.end(room);
         break;
@@ -115,7 +151,9 @@ export class Room extends DurableObject {
       if (!room.created) return refuse("no_room");
       if (v !== room.v) return refuse("version");
     }
-    let me = msg.pid ? room.players.find((p) => p.pid === msg.pid) : null;
+    // Taking a place back needs its secret token, not just the public id.
+    let me = msg.pid && typeof msg.token === "string"
+      ? room.players.find((p) => p.pid === msg.pid && p.token === msg.token) : null;
     if (me) {
       // Reconnect: take the place back, and retire any older socket.
       for (const other of this.socketsOf(me.pid)) {
@@ -129,17 +167,20 @@ export class Room extends DurableObject {
       if (room.players.length >= MAX_PLAYERS) return refuse("full");
       me = {
         pid: crypto.randomUUID(),
+        token: crypto.randomUUID(),
         name: uniqueName(name, room.players),
         order: room.nextOrder++,
         connected: true,
         deadline: null,
       };
       room.players.push(me);
+      if (!room.host) room.host = me.pid;
     }
     room.emptyAt = null;
     ws.serializeAttachment({ ...att, pid: me.pid });
     await this.save();
-    ws.send(JSON.stringify({ t: "welcome", pid: me.pid, ...lobbyView(room) }));
+    this.heard.set(me.pid, Date.now());
+    ws.send(JSON.stringify({ t: "welcome", pid: me.pid, token: me.token, ...lobbyView(room) }));
     this.broadcastLobby();
   }
 
@@ -148,14 +189,17 @@ export class Room extends DurableObject {
     const grid = players.slice(0, MAX_CARS).map((p, i) => ({ car: i, pid: p.pid, name: p.name }));
     const total = Math.min(MAX_CARS, Math.max(grid.length, room.settings.fill));
     for (let i = grid.length, n = 1; i < total; i++, n++) grid.push({ car: i, pid: null, name: `CPU ${n}` });
+    const startAt = Date.now() + START_LEAD_MS;
     room.phase = "racing";
     room.finishes = {};
     room.grid = grid;
+    room.startAt = startAt;
+    room.endAt = startAt + room.settings.laps * this.num("LAP_CAP_MS");
     await this.save();
     this.broadcast({
       t: "start", ...room.settings, grid,
       seed: Math.floor(Math.random() * 2 ** 31),
-      start_at: Date.now() + START_LEAD_MS,
+      start_at: startAt,
     });
     this.broadcastLobby();
   }
@@ -167,6 +211,8 @@ export class Room extends DurableObject {
     room.phase = "lobby";
     room.finishes = {};
     room.grid = null;
+    room.startAt = null;
+    room.endAt = null;
     await this.save();
     this.broadcast({ t: "ended", finishes });
     this.broadcastLobby();
@@ -202,13 +248,53 @@ export class Room extends DurableObject {
     await this.save();
     this.broadcast({ t: "dropped", pid });
     const after = hostOf(room);
+    if (after) room.host = after;
     if (after && after !== before) this.broadcast({ t: "host", pid: after });
     this.broadcastLobby();
+    // Nobody left from the grid: the race is over.
+    if (room.phase === "racing" && !(room.grid ?? []).some((g) => g.pid && room.players.some((p) => p.pid === g.pid))) {
+      await this.end(room);
+    }
+  }
+
+  /** During a race, a host whose game has gone quiet (tab hidden, frozen
+   * connection) hands the room to the first player still sending. */
+  async checkHost(fromPid) {
+    const room = await this.load();
+    const now = Date.now();
+    if (room.phase !== "racing" || !room.startAt || now < room.startAt) return;
+    const host = hostOf(room);
+    if (!host || host === fromPid) return;
+    const since = Math.max(this.heard.get(host) ?? 0, room.startAt);
+    if (now - since <= this.num("HOST_SILENT_MS")) return;
+    const live = [...room.players].sort((a, b) => a.order - b.order)
+      .find((p) => p.connected && now - (this.heard.get(p.pid) ?? 0) < 1000);
+    if (!live || live.pid === host) return;
+    room.host = live.pid;
+    await this.save();
+    this.broadcast({ t: "host", pid: live.pid });
+    this.broadcastLobby();
+  }
+
+  flooding(ws) {
+    const now = Date.now();
+    let r = this.rate.get(ws);
+    if (!r || now - r.start >= RATE_WINDOW_MS) { r = { start: now, n: 0 }; this.rate.set(ws, r); }
+    r.n += 1;
+    return r.n > RATE_MAX;
   }
 
   async alarm() {
     const room = await this.load();
     const now = Date.now();
+    const timeout = this.num("JOIN_TIMEOUT_MS");
+    for (const s of this.ctx.getWebSockets()) {
+      const a = s.deserializeAttachment() ?? {};
+      if (!a.pid && a.at && now - a.at >= timeout) {
+        try { s.close(1000, "no hello"); } catch { /* closing */ }
+      }
+    }
+    if (room.phase === "racing" && room.endAt && room.endAt <= now) await this.end(room);
     for (const p of [...room.players]) {
       if (p.deadline !== null && p.deadline <= now) await this.remove(room, p.pid);
     }
@@ -224,7 +310,13 @@ export class Room extends DurableObject {
     const room = this.room;
     const times = room.players.map((p) => p.deadline).filter((d) => d !== null);
     if (room.emptyAt !== null) times.push(room.emptyAt);
-    if (times.length) await this.ctx.storage.setAlarm(Math.min(...times));
+    if (room.phase === "racing" && room.endAt) times.push(room.endAt);
+    const timeout = this.num("JOIN_TIMEOUT_MS");
+    for (const s of this.ctx.getWebSockets()) {
+      const a = s.deserializeAttachment() ?? {};
+      if (!a.pid && a.at) times.push(a.at + timeout);
+    }
+    if (times.length) await this.ctx.storage.setAlarm(Math.max(Math.min(...times), Date.now() + 50));
     else await this.ctx.storage.deleteAlarm();
   }
 
@@ -255,10 +347,12 @@ function fresh() {
     created: false, v: 0, players: [], nextOrder: 0,
     settings: { track: 0, laps: 3, fill: 0 },
     phase: "lobby", grid: null, finishes: {}, emptyAt: null,
+    host: null, startAt: null, endAt: null,
   };
 }
 
 function hostOf(room) {
+  if (room.host && room.players.some((p) => p.pid === room.host)) return room.host;
   let best = null;
   for (const p of room.players) if (!best || p.order < best.order) best = p;
   return best ? best.pid : null;

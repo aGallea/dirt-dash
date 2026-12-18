@@ -36,9 +36,12 @@ func still_touching(a: int, b: int, race_ms: int) -> void:
 
 
 ## Whether a received bump on our car target from source should be applied.
-## If so it is counted, so a later local sighting of the same contact is skipped.
-func should_apply_remote(target: int, source: int, race_ms: int) -> bool:
+## `race_ms` is the bump's own time stamp (when the other device saw the
+## contact), so a slow connection can't make an old contact look new. If it
+## applies it is counted at `now` (arrival), so our own sighting of the same
+## contact right after is skipped.
+func should_apply_remote(target: int, source: int, race_ms: int, now: int = -1) -> bool:
 	if _recent(target, source, race_ms):
 		return false
-	_last[_key(target, source)] = race_ms
+	_last[_key(target, source)] = maxi(race_ms, now)
 	return true

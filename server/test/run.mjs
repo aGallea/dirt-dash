@@ -8,7 +8,8 @@ const withIdx = process.argv.indexOf("--with");
 const cmd = withIdx >= 0 ? process.argv[withIdx + 1] : "node --test --test-timeout=15000 --test-force-exit test/*.test.mjs";
 
 const dev = spawn("npx", ["wrangler", "dev", "--port", String(PORT),
-  "--var", "LOBBY_GRACE_MS:1500", "--var", "EMPTY_ROOM_MS:1500", "--var", "RACE_GRACE_MS:500"],
+  "--var", "LOBBY_GRACE_MS:1500", "--var", "EMPTY_ROOM_MS:1500", "--var", "RACE_GRACE_MS:500",
+  "--var", "FINISH_END_MS:4000", "--var", "HOST_SILENT_MS:1000", "--var", "JOIN_TIMEOUT_MS:1000"],
   { stdio: ["ignore", "pipe", "pipe"], detached: true });
 let log = "";
 dev.stdout.on("data", (d) => (log += d));

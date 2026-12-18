@@ -1,6 +1,6 @@
 class_name SessionStore
 extends RefCounted
-## Remembers the room code and player id for this browser tab (sessionStorage),
+## Remembers the room code, player id and rejoin token for this browser tab (sessionStorage),
 ## so a page reload can rejoin the lobby in the same place. Off the web it is
 ## kept in memory only.
 
@@ -9,8 +9,8 @@ const KEY := "dirtdash_room"
 static var _mem: Dictionary = {}
 
 
-static func save(code: String, pid: String) -> void:
-	var d := {"code": code, "pid": pid}
+static func save(code: String, pid: String, token: String = "") -> void:
+	var d := {"code": code, "pid": pid, "token": token}
 	if OS.has_feature("web"):
 		JavaScriptBridge.eval("sessionStorage.setItem('%s', %s)" % [KEY, JSON.stringify(JSON.stringify(d))])
 	else:
@@ -28,6 +28,8 @@ static func load() -> Dictionary:
 		return {}
 	var d: Variant = JSON.parse_string(raw)
 	if d is Dictionary and d.get("code") is String and d.get("pid") is String:
+		if not (d.get("token") is String):
+			d["token"] = ""
 		return d
 	return {}
 

@@ -97,7 +97,7 @@ func _ready() -> void:
 			_back_to_lobby()
 		else:
 			start_race(last_humans))
-	_results.menu_requested.connect(show_menu)
+	_results.menu_requested.connect(_back_to_menu)
 
 	var args := OS.get_cmdline_user_args()
 	for a in args:
@@ -278,6 +278,7 @@ func _wire_online() -> void:
 	_net.race_ended.connect(_on_online_ended)
 	_net.refused.connect(_on_net_refused)
 	_net.connection_failed.connect(_on_net_failed)
+	_net.identity_lost.connect(_on_identity_lost)
 
 
 func _unlink_race() -> void:
@@ -333,6 +334,14 @@ func _on_online_ended(finishes: Array) -> void:
 	_results.show_results(race.online_results(finishes), race.track.name, race.total_laps)
 
 
+## We were away too long and came back as a new player: the race we were in
+## carries on without us, so stop running our copy of it.
+func _on_identity_lost(_old_pid: String) -> void:
+	if mode == Mode.RACE and race and race.online:
+		_unlink_race()
+		_back_to_lobby()
+
+
 func _back_to_lobby() -> void:
 	mode = Mode.ONLINE
 	_results.visible = false
@@ -358,7 +367,7 @@ func _open_online() -> void:
 	var saved := SessionStore.load()
 	if not saved.is_empty() and GameSettings.player_name != "" and _net.code == "":
 		_online.show_message("Rejoining room %s…" % saved["code"], false)
-		_net.join_room(server_url, saved["code"], GameSettings.player_name, saved["pid"])
+		_net.join_room(server_url, saved["code"], GameSettings.player_name, saved["pid"], saved["token"])
 		return
 	_online.show_entry()
 
@@ -435,6 +444,25 @@ func _check_web_update_path() -> bool:
 
 
 ## Online races end 2.5 s after every player finishes, or 30 s after the first.
+## MENU on the results of an online race leaves the room, so offline play
+## afterwards is plain offline play.
+func _check_online_results_menu() -> bool:
+	var fails: Array[String] = []
+	_net.code = "TEST"
+	_net._left = false
+	mode = Mode.RESULTS
+	_results.menu_requested.emit()
+	if _net.code != "":
+		fails.append("MENU after an online race stayed in the room")
+	if mode != Mode.MENU:
+		fails.append("MENU after an online race didn't show the menu")
+	_net.code = ""
+	for f in fails:
+		print("[autotest]   FAIL ", f)
+	print("[autotest] online results menu: %s" % ("ok" if fails.is_empty() else "FAIL"))
+	return fails.is_empty()
+
+
 func _check_online_end_rule() -> bool:
 	var fails: Array[String] = []
 	var cases := [[-1.0, -1.0, -1.0], [10.0, -1.0, 40.0], [10.0, 12.0, 14.5], [10.0, 39.0, 40.0]]
@@ -593,6 +621,7 @@ func _run_autotest() -> void:
 	ok = _check_online_roster() and ok
 	ok = _check_online_menu() and ok
 	ok = _check_online_end_rule() and ok
+	ok = _check_online_results_menu() and ok
 	_menu.visible = false
 	for i in GameConfig.TRACKS.size():
 		track_index = i

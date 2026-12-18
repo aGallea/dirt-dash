@@ -29,6 +29,7 @@ func session() -> NetSession:
 
 
 func run(url: String) -> bool:
+	check(await _units() == true, "units section ran to the end")
 	check(await _sessions(url) == true, "session section ran to the end")
 	check(await _race(url) == true, "race section ran to the end")
 	check(await _handover(url) == true, "handover section ran to the end")
@@ -58,6 +59,24 @@ func _sessions(url: String) -> bool:
 		return a.players.any(func(p: Dictionary) -> bool: return p["pid"] == pid and p["connected"]), 6000),
 		"a dropped player reconnects by itself")
 	check(b.pid == pid and b.players.size() == 2, "reconnect keeps the same place")
+	check(b.token != "" and SessionStore.load().get("token", "") == b.token, "the rejoin token is remembered")
+
+	# A finish sent while reconnecting goes out once the connection is back.
+	b._debug_drop()
+	await get_tree().process_frame
+	b.send_finish(1, 12.5)
+	check(b._queued.size() == 1, "finish queued while disconnected")
+	check(await until(func() -> bool: return b._queued.is_empty() and b.is_connected_to_room(), 6000),
+		"queued finish sent after reconnecting")
+
+	# Someone using only a player's public id doesn't get their place.
+	var thief := session()
+	var lost_as := [""]
+	thief.identity_lost.connect(func(old: String) -> void: lost_as[0] = old)
+	thief.join_room(url, code, "Thief", pid, "wrong-token")
+	check(await until(func() -> bool: return lost_as[0] != ""), "a rejoin that isn't recognised reports identity_lost")
+	check(thief.pid != pid and lost_as[0] == pid, "and gets a new place")
+	thief.leave()
 
 	var old := session()
 	old.protocol = GameConfig.NET_PROTOCOL + 1
@@ -304,4 +323,76 @@ func _handover(url: String) -> bool:
 	rc.queue_free()
 	b.leave()
 	c.leave()
+	return true
+
+
+## Race rules that need no relay: a race built as one device would see it.
+func _units() -> bool:
+	var grid := [
+		{"car": 0, "pid": "me", "name": "Me"},
+		{"car": 1, "pid": "them", "name": "Them"},
+		{"car": 2, "pid": null, "name": "CPU 1"},
+	]
+	var r: Race = load("res://scenes/Race.tscn").instantiate()
+	add_child(r)
+	r.setup_online(GameConfig.TRACKS[0], 3, grid, "me", false, 7, null)
+	var mine := r.cars[0]
+	var other := r.cars[1]
+
+	# A bump that took a while to arrive is the same contact we already counted.
+	r.race_time = 1.0
+	r._bumps.note_local(0, 1, 1000)
+	r.race_time = 1.3
+	var before := r.bumps_taken
+	r.apply_bump({"kind": "bump", "target": 0, "source": 1, "impulse": Vector2(40, 0), "spin": 0.0, "race_ms": 990})
+	check(r.bumps_taken == before, "a late bump for a contact already counted isn't applied again")
+	# A late bump for a new contact applies, and our own view of it doesn't count again.
+	r.race_time = 2.3
+	r.apply_bump({"kind": "bump", "target": 0, "source": 1, "impulse": Vector2(40, 0), "spin": 0.0, "race_ms": 2000})
+	check(r.bumps_taken == before + 1, "a late bump for a new contact applies")
+	check(not r._bumps.local_is_new(0, 1, 2350), "and our own sighting of it right after isn't a second bump")
+
+	# Contact uses the shared clock: on a slow connection the other car's last
+	# state (200 ms old) is still good enough to bump into.
+	r.race_time = 5.0
+	mine.global_position = Vector2(400, 300)
+	mine.velocity = Vector2(120, 0)
+	mine.z = 0.0
+	var buf: SnapshotBuffer = r.remote_buffers[1]
+	buf.clear()
+	var st := NetCodec.car_state(other)
+	st["pos"] = Vector2(415, 300)
+	st["vel"] = Vector2(-60, 0)
+	st["angle"] = PI
+	st["z"] = 0.0
+	st["vz"] = 0.0
+	buf.push(4800, st)
+	r.net_rtt_ms = 400
+	other.net_stale = false
+	var sent := [0]
+	r.bump_out.connect(func(_b: PackedByteArray) -> void: sent[0] += 1)
+	r._collide_remote(mine, other)
+	check(sent[0] == 1, "contact with a car whose state is 200 ms old on a 400 ms connection")
+
+	# A player who finished and then dropped out stays in the results.
+	r.on_dropped("them")
+	var res := r.online_results([{"car": 1, "time": 30.0}])
+	var them: Array = res.filter(func(e: Dictionary) -> bool: return e["car"] == 1)
+	check(them.size() == 1 and them[0]["finished"] and str(them[0]["name"]).ends_with("(left)"),
+		"a finisher who left is listed, marked (left) (%s)" % [them])
+	check(res[0]["car"] == 1, "and still wins")
+	r.queue_free()
+
+	# Losing host hands the computer cars back to whoever is host now.
+	var h: Race = load("res://scenes/Race.tscn").instantiate()
+	add_child(h)
+	h.setup_online(GameConfig.TRACKS[0], 3, grid, "me", true, 7, null)
+	check(h.cars[2].local, "as host we drive the computer car")
+	h.set_owner_ai(false)
+	check(not h.cars[2].local and h.remote_buffers.has(2) and not h.online_host,
+		"after losing host the computer car becomes remote")
+	h.set_owner_ai(true)
+	check(h.cars[2].local and h.online_host, "and comes back if we become host again")
+	h.queue_free()
+	await get_tree().process_frame
 	return true

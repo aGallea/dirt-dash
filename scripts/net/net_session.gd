@@ -12,6 +12,9 @@ signal binary_received(bytes: PackedByteArray)
 signal race_ended(finishes: Array)
 signal player_dropped(pid: String)
 signal host_changed(pid: String)
+## We asked to take back place `old_pid` but the relay gave us a new one (we
+## were away too long): any race we were in is no longer ours.
+signal identity_lost(old_pid: String)
 
 const CODE_LETTERS := "ABCDEFGHJKMNPQRSTUVWXYZ"
 const RETRY_DELAYS_MS: Array[int] = [500, 1000, 2000]
@@ -26,6 +29,7 @@ var protocol: int = GameConfig.NET_PROTOCOL
 var server := ""
 var code := ""
 var pid := ""
+var token := ""                ## Secret for taking our place back after a drop.
 var my_name := ""
 var players: Array = []
 var host_pid := ""
@@ -47,6 +51,7 @@ var _pings_left := 0
 var _next_ping := 0
 var _closing_since := -1
 var _rng := RandomNumberGenerator.new()
+var _queued: Array[Dictionary] = []   ## finish / end said while reconnecting
 
 
 static func make_code(rng: RandomNumberGenerator) -> String:
@@ -68,9 +73,11 @@ func create_room(server_url: String, player_name: String) -> String:
 	return code
 
 
-func join_room(server_url: String, room_code: String, player_name: String, known_pid: String = "") -> void:
+func join_room(server_url: String, room_code: String, player_name: String, known_pid: String = "",
+		known_token: String = "") -> void:
 	_reset(server_url, room_code.to_upper(), player_name)
 	pid = known_pid
+	token = known_token
 	_welcomed = known_pid != ""
 	_open()
 
@@ -96,11 +103,19 @@ func send_start() -> void:
 
 
 func send_finish(car: int, time: float) -> void:
-	_send({"t": "finish", "car": car, "time": time})
+	_send_or_queue({"t": "finish", "car": car, "time": time})
 
 
 func send_end() -> void:
-	_send({"t": "end"})
+	_send_or_queue({"t": "end"})
+
+
+## Finish and end must not be lost to a reconnect: hold them until we're back.
+func _send_or_queue(d: Dictionary) -> void:
+	if is_connected_to_room():
+		_send(d)
+	else:
+		_queued.append(d)
 
 
 func send_binary(bytes: PackedByteArray) -> void:
@@ -128,6 +143,8 @@ func _reset(server_url: String, room_code: String, player_name: String) -> void:
 	code = room_code
 	my_name = player_name
 	pid = ""
+	token = ""
+	_queued.clear()
 	players = []
 	host_pid = ""
 	phase = "lobby"
@@ -170,6 +187,7 @@ func _process(_delta: float) -> void:
 		var hello := {"t": "hello", "v": protocol, "name": my_name}
 		if pid != "":
 			hello["pid"] = pid
+			hello["token"] = token
 		ws.send_text(JSON.stringify(hello))
 		_hello_sent = true
 	# Read everything that arrived, even if the socket is closing: a refusal
@@ -243,15 +261,23 @@ func _on_text(text: String) -> void:
 		return
 	match m["t"]:
 		"welcome":
-			pid = m["pid"]
+			var asked := pid
+			pid = str(m["pid"])
+			token = str(m.get("token", ""))
 			_welcomed = true
 			_create = false
 			_retry_n = 0
 			_lost_since = -1
 			_pings_left = PING_BURST
 			_next_ping = 0
-			SessionStore.save(code, pid)
+			SessionStore.save(code, pid, token)
 			_take_lobby(m)
+			if asked != "" and asked != pid:
+				_queued.clear()   # they were for the place we lost
+				identity_lost.emit(asked)
+			for q in _queued:
+				_send(q)
+			_queued.clear()
 		"lobby":
 			_take_lobby(m)
 		"refused":
