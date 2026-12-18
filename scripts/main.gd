@@ -244,6 +244,11 @@ func _run_demo(seconds: float, t_idx: int) -> void:
 	demo_humans = true
 	_menu.track_index = clampi(t_idx, 0, GameConfig.TRACKS.size() - 1)
 	start_race(2)
+	for b in OS.get_cmdline_user_args():
+		if b.begins_with("--audio-render="):
+			Sfx.capturing = true
+			await get_tree().create_timer(seconds).timeout
+			Sfx.save_capture(b.substr(15))
 	await get_tree().create_timer(seconds).timeout
 	Sfx.shutdown()
 	get_tree().quit()

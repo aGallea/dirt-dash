@@ -117,10 +117,20 @@ func _add_voice(kind: String, dur: float, freq: float, amp: float, delay: float 
 # Mixer
 # --------------------------------------------------------------------------
 
+var capturing := false
+var capture := PackedVector2Array()
+var _cap_frac := 0.0
+
 func _process(_delta: float) -> void:
-	if _playback == null:
+	if _playback == null and not capturing:
 		return
-	var frames := _playback.get_frames_available()
+	var frames := 0
+	if capturing:
+		_cap_frac += _delta * MIX_RATE
+		frames = int(_cap_frac)
+		_cap_frac -= frames
+	else:
+		frames = _playback.get_frames_available()
 	if frames <= 0:
 		return
 	if muted:
@@ -172,7 +182,10 @@ func _process(_delta: float) -> void:
 			s += _voice_sample(voice, inv)
 		s *= master_volume
 		s = s / (1.0 + absf(s))  # soft clip
-		_playback.push_frame(Vector2(s, s))
+		if capturing:
+			capture.append(Vector2(s, s))
+		else:
+			_playback.push_frame(Vector2(s, s))
 
 	for k in MAX_ENGINES:
 		_engines[k]["phase"] = eng_p[k]
@@ -217,3 +230,20 @@ func _voice_sample(v: Dictionary, inv: float) -> float:
 			v["lp"] = lp
 			return lp * amp * sin(PI * t / dur) * 1.6
 	return 0.0
+
+
+## Writes captured audio (see `capturing`) to a 16-bit stereo WAV.
+func save_capture(path: String) -> void:
+	var data := PackedByteArray()
+	data.resize(capture.size() * 4)
+	for i in capture.size():
+		data.encode_s16(i * 4, int(clampf(capture[i].x, -1.0, 1.0) * 32767.0))
+		data.encode_s16(i * 4 + 2, int(clampf(capture[i].y, -1.0, 1.0) * 32767.0))
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.stereo = true
+	wav.mix_rate = int(MIX_RATE)
+	wav.data = data
+	wav.save_to_wav(path)
+	print("[audio] wrote %s (%.1fs)" % [path, capture.size() / MIX_RATE])
+	capturing = false
