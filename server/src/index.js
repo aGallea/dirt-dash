@@ -172,7 +172,9 @@ export class Room extends DurableObject {
     this.broadcastLobby();
   }
 
-  async webSocketClose(ws) {
+  async webSocketClose(ws, code, reason) {
+    // Answer the close so the client doesn't sit waiting for it.
+    try { ws.close(code === 1005 || code === 1006 ? 1000 : code, reason); } catch { /* already closed */ }
     await this.lost(ws);
   }
 

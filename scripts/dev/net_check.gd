@@ -16,6 +16,7 @@ func _run() -> void:
 	check(_clock() == true, "clock section ran to the end")
 	check(_snapshots() == true, "snapshot section ran to the end")
 	check(_bumps() == true, "bump section ran to the end")
+	check(_session_bits() == true, "session section ran to the end")
 	print("[net_check] %d checks, %d failed" % [_count, _fails])
 	print("[net_check] ", "PASS" if _fails == 0 else "FAIL")
 	quit(0 if _fails == 0 else 1)
@@ -177,4 +178,31 @@ func _bumps() -> bool:
 	check(not a2.local_is_new(0, 1, 1100), "same contact next frames is not new")
 	check(a2.local_is_new(0, 1, 1400), "a new contact after the window counts again")
 	check(b2.should_apply_remote(1, 0, 1400), "a received bump after the window applies")
+	return true
+
+
+func _session_bits() -> bool:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7
+	var re := RegEx.create_from_string("^[A-HJKMNP-Z]{4}$")
+	var all_ok := true
+	var seen := {}
+	for i in 1000:
+		var c := NetSession.make_code(rng)
+		all_ok = all_ok and re.search(c) != null
+		seen[c] = true
+	check(all_ok, "room codes use only the 23 clear letters")
+	check(seen.size() > 900, "room codes vary")
+	var path := "user://net_check_settings.cfg"
+	GameSettings.player_name = "  Asaf the Fast Racer "
+	GameSettings.save_to(path)
+	GameSettings.player_name = ""
+	GameSettings.load_from(path)
+	check(GameSettings.player_name == "Asaf the Fas", "name saved trimmed and capped at 12 (got '%s')" % GameSettings.player_name)
+	var cfg := ConfigFile.new()
+	cfg.set_value("settings", "player_name", 42)
+	cfg.save(path)
+	GameSettings.load_from(path)
+	check(GameSettings.player_name == "", "a stored name of the wrong type is ignored")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 	return true

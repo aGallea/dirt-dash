@@ -9,6 +9,7 @@ extends Node
 ##                     (--audio-render=<file.wav> writes only the synthesized beeps,
 ##                     chimes and whooshes; engines, skids and crashes are recordings).
 ##   --touch           Starts in touch mode (phone layout) without touching the screen.
+##   --online-check=<ws://relay>  Online client checks against a local relay; exits 0/1.
 
 enum Mode { MENU, RACE, RESULTS }
 
@@ -93,6 +94,9 @@ func _ready() -> void:
 			return
 		if a.begins_with("--shot="):
 			_run_screenshots.call_deferred(a.substr(7))
+			return
+		if a.begins_with("--online-check="):
+			_run_online_check.call_deferred(a.substr(15))
 			return
 		if a.begins_with("--demo="):
 			var t_idx := 0
@@ -369,6 +373,23 @@ func _run_autotest() -> void:
 	print("[autotest] RESULT: ", "PASS" if ok else "FAIL")
 	Sfx.shutdown()
 	await get_tree().create_timer(0.2).timeout  # let the audio server release the stream
+	get_tree().quit(0 if ok else 1)
+
+
+func _run_online_check(url: String) -> void:
+	_menu.visible = false
+	# Never hang CI: a broken check fails after 90 s.
+	get_tree().create_timer(90.0).timeout.connect(func() -> void:
+		print("[online_check] FAIL (timed out)")
+		get_tree().quit(1))
+	var script: GDScript = load("res://scripts/dev/online_check.gd")
+	if script == null or not script.can_instantiate():
+		print("[online_check] FAIL (check script did not load)")
+		get_tree().quit(1)
+		return
+	var checker: Node = script.new()
+	add_child(checker)
+	var ok: bool = await checker.run(url)
 	get_tree().quit(0 if ok else 1)
 
 
