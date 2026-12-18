@@ -61,6 +61,11 @@ jobs:
           ~/godot/godot --headless --path . -s res://scripts/dev/touch_check.gd | tee touch_check.log
           grep -q '\[touch_check\] PASS' touch_check.log
 
+      - name: Sound check
+        run: |
+          timeout 120 ~/godot/godot --headless --path . -s res://scripts/dev/audio_check.gd | tee audio_check.log
+          grep -q '\[audio_check\] PASS' audio_check.log
+
       - name: Export web build
         run: |
           mkdir -p build/web

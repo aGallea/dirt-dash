@@ -1,28 +1,42 @@
 extends Node
-## Procedural retro audio (autoload "Sfx").
+## Game audio (autoload "Sfx").
 ##
-## A single stereo AudioStreamGenerator is filled every frame with a software mix:
-##  * one engine voice per car: band-limited saw + soft sub-octave through a
-##    load-dependent low-pass, with per-cycle combustion jitter, an exhaust
-##    "breath", a little gearbox (pitch drops on upshifts), free revs in the
-##    air and on the start line, and stereo pan from the car's screen position
-##  * gravel hiss + short crackle grains driven by how much the cars slide
-##  * one-shot voices: countdown beeps, lap chime, bump thud, nitro whoosh,
-##    with a light echo send
-##  * a peak limiter on the master instead of an always-on soft clipper.
+## Recorded sounds (CC0, assets/audio, see assets/audio/README.md), each on a
+## native player:
+##  * one engine per voiced car: a recorded engine loop whose pitch follows a
+##    small gearbox (drops on upshifts), on its own bus with a low-pass (muffled
+##    off the throttle, open on it) and a panner (the car's screen position)
+##  * a tyre skid loop that follows how much the cars slide
+##  * impacts for bumps and crashes, louder for harder hits
+## Synthesized one-shots (countdown beeps, lap chime, nitro whoosh) are mixed in
+## software into a stereo AudioStreamGenerator with a light echo and a limiter.
 ##
-## All continuous parameters are smoothed per sample, so frame-rate hiccups or
-## gear changes never produce zipper noise.
+## Continuous parameters are smoothed every frame, so gear changes and frame
+## hiccups never jump.
+
+signal impact_played
 
 const MIX_RATE := 22050.0
 const MAX_ENGINES := 4
+const ENGINE_LOOP := preload("res://assets/audio/engine.ogg")
+const SKID_LOOP := preload("res://assets/audio/skid.ogg")
+const IMPACT := preload("res://assets/audio/impact.ogg")
+## Engine loudness for your car; computer cars are ENGINE_CPU of that.
+const ENGINE_DB := -7.0
+const ENGINE_CPU := 0.3
+## Low-pass cutoff off the throttle .. fully on it (Hz).
+const CUTOFF_OFF := 1300.0
+const CUTOFF_ON := 8000.0
+const SKID_DB := -9.0
+const IMPACT_DB := -3.0
+## Hits closer together than this fold into one impact (scrapes report every frame).
+const IMPACT_FOLD_MS := 70
 
 ## Upper edge (in speed01) of each gear; above the last one the engine just revs.
 const GEAR_TOPS: Array[float] = [0.2, 0.42, 0.68, 1.0]
 const GEAR_DOWN_HYST := 0.05
 ## Per-car timbre so four identical engines don't phase into one drone.
 const CAR_PITCH: Array[float] = [1.0, 1.06, 0.93, 1.12]
-const CAR_SUB: Array[float] = [0.3, 0.22, 0.38, 0.18]
 
 const ECHO_LEN := 2646           # 0.12 s at MIX_RATE
 const ECHO_FEEDBACK := 0.32
@@ -42,28 +56,24 @@ var _playback: AudioStreamGeneratorPlayback
 
 # Engine targets (written by set_engine) and per-sample state, one slot per car.
 var _gear := PackedInt32Array()
-var _t_freq := PackedFloat32Array()
+var _t_pitch := PackedFloat32Array()
 var _t_vol := PackedFloat32Array()
 var _t_load := PackedFloat32Array()
 var _t_pan := PackedFloat32Array()
-var _freq := PackedFloat32Array()
+var _pitch := PackedFloat32Array()
 var _vol := PackedFloat32Array()
 var _load := PackedFloat32Array()
 var _pan := PackedFloat32Array()
-var _ph := PackedFloat32Array()
-var _sub := PackedFloat32Array()
-var _jit := PackedFloat32Array()
-var _lp1 := PackedFloat32Array()
-var _lp2 := PackedFloat32Array()
+var _engines: Array[AudioStreamPlayer] = []
+var _lowpass: Array[AudioEffectLowPassFilter] = []
+var _panner: Array[AudioEffectPanner] = []
 
-var _hiss_level: float = 0.0
-var _hiss_target: float = 0.0
-var _hp_l: float = 0.0
-var _hp_r: float = 0.0
-var _bp_l: float = 0.0
-var _bp_r: float = 0.0
-var _grain: float = 0.0
-var _grain_lp: float = 0.0
+var _skid: AudioStreamPlayer
+var _skid_level: float = 0.0
+var _skid_target: float = 0.0
+var _impact: AudioStreamPlayer
+var _impact_ms: int = -100000
+var _impact_strength: float = 0.0
 
 var _voices: Array = []          # each: {kind, t, dur, freq, amp, phase, lp, pan}
 var _echo := PackedVector2Array()
@@ -85,23 +95,56 @@ func _ready() -> void:
 	add_child(_player)
 	_player.play()
 	_playback = _player.get_stream_playback() as AudioStreamGeneratorPlayback
+	_make_recorded_players()
+
+
+func _make_recorded_players() -> void:
+	var loop := ENGINE_LOOP.duplicate() as AudioStreamOggVorbis
+	loop.loop = true
+	var length := loop.get_length()
+	for i in MAX_ENGINES:
+		var bus := "Engine%d" % i
+		var idx := AudioServer.get_bus_index(bus)
+		if idx == -1:
+			idx = AudioServer.bus_count
+			AudioServer.add_bus(idx)
+			AudioServer.set_bus_name(idx, bus)
+			AudioServer.set_bus_send(idx, "Master")
+			AudioServer.add_bus_effect(idx, AudioEffectLowPassFilter.new())
+			AudioServer.add_bus_effect(idx, AudioEffectPanner.new())
+		_lowpass.append(AudioServer.get_bus_effect(idx, 0) as AudioEffectLowPassFilter)
+		_panner.append(AudioServer.get_bus_effect(idx, 1) as AudioEffectPanner)
+		var p := AudioStreamPlayer.new()
+		p.stream = loop
+		p.bus = bus
+		p.volume_db = -80.0
+		add_child(p)
+		# Start each car at a different point in the loop so they never phase together.
+		p.play(length * float(i) / MAX_ENGINES)
+		_engines.append(p)
+	var skid := SKID_LOOP.duplicate() as AudioStreamOggVorbis
+	skid.loop = true
+	_skid = AudioStreamPlayer.new()
+	_skid.stream = skid
+	_skid.volume_db = -80.0
+	add_child(_skid)
+	_skid.play()
+	_impact = AudioStreamPlayer.new()
+	_impact.stream = IMPACT
+	_impact.max_polyphony = 4
+	add_child(_impact)
 
 
 ## Packed arrays are values in GDScript, so each one is sized by name.
 func _init() -> void:
-	_t_freq = _filled(40.0)
-	_freq = _filled(40.0)
-	_jit = _filled(1.0)
+	_t_pitch = _filled(1.0)
+	_pitch = _filled(1.0)
 	_t_vol = _filled(0.0)
 	_t_load = _filled(0.0)
 	_t_pan = _filled(0.0)
 	_vol = _filled(0.0)
 	_load = _filled(0.0)
 	_pan = _filled(0.0)
-	_ph = _filled(0.0)
-	_sub = _filled(0.0)
-	_lp1 = _filled(0.0)
-	_lp2 = _filled(0.0)
 	_gear.resize(MAX_ENGINES)
 	_gear.fill(0)
 	_echo.resize(ECHO_LEN)
@@ -127,6 +170,12 @@ func shutdown() -> void:
 	if _player:
 		_player.stop()
 		_player.stream = null
+	for p in _engines:
+		p.stop()
+	if _skid:
+		_skid.stop()
+	if _impact:
+		_impact.stop()
 
 
 # --------------------------------------------------------------------------
@@ -167,20 +216,21 @@ func set_engine(index: int, speed01: float, boosting: bool, loud: bool, throttle
 		rpm += 0.25 * thr + 0.1
 	if boosting:
 		rpm += 0.18
-	_t_freq[index] = (46.0 + rpm * 84.0) * CAR_PITCH[index]
+	_t_pitch[index] = (0.7 + rpm) * CAR_PITCH[index]
 	var ld := thr * (0.7 if airborne else 1.0)
-	_t_load[index] = ld + (0.3 if boosting else 0.0)
-	_t_vol[index] = (0.2 if loud else 0.06) * (0.55 + 0.25 * clampf(s, 0.0, 1.0) + 0.2 * ld)
+	_t_load[index] = minf(ld + (0.3 if boosting else 0.0), 1.0)
+	_t_vol[index] = (1.0 if loud else ENGINE_CPU) * (0.55 + 0.25 * clampf(s, 0.0, 1.0) + 0.2 * ld)
 	_t_pan[index] = clampf(pan, -1.0, 1.0) * 0.6
 
 
 func silence_engines() -> void:
 	_t_vol.fill(0.0)
-	_hiss_target = 0.0
+	_skid_target = 0.0
 
 
+## How much the cars are sliding, 0..1: drives the skid loop.
 func set_hiss(level: float) -> void:
-	_hiss_target = clampf(level, 0.0, 1.0)
+	_skid_target = clampf(level, 0.0, 1.0)
 
 
 func beep(freq: float = 440.0, dur: float = 0.18) -> void:
@@ -197,14 +247,24 @@ func finish_fanfare() -> void:
 
 
 func thud(strength: float = 1.0) -> void:
-	var amp := clampf(0.15 + 0.3 * strength, 0.1, 0.45)
-	# Scrapes and pile-ups report a hit every physics frame: fold hits that come
-	# within 70 ms of the last thud into it instead of stacking noise bursts.
-	for v in _voices:
-		if v["kind"] == "thud" and v["t"] < 0.07:
-			v["amp"] = maxf(v["amp"], amp)
-			return
-	_add_voice("thud", 0.25, 90.0, amp)
+	var st := clampf(strength, 0.0, 1.0)
+	var now := Time.get_ticks_msec()
+	if now - _impact_ms < IMPACT_FOLD_MS:
+		# Same crash, still ringing: only let a harder hit make it louder.
+		if st > _impact_strength:
+			_impact_strength = st
+			_impact.volume_db = _impact_db(st)
+		return
+	_impact_ms = now
+	_impact_strength = st
+	_impact.volume_db = _impact_db(st)
+	_impact.pitch_scale = randf_range(0.92, 1.08) - 0.1 * st   # harder = deeper
+	_impact.play()
+	impact_played.emit()
+
+
+func _impact_db(st: float) -> float:
+	return IMPACT_DB + linear_to_db(0.35 + 0.65 * st)
 
 
 func whoosh() -> void:
@@ -219,10 +279,61 @@ func _add_voice(kind: String, dur: float, freq: float, amp: float, delay: float 
 
 
 # --------------------------------------------------------------------------
+# Recorded players
+# --------------------------------------------------------------------------
+
+## Moves every engine and the skid toward their targets, `dt` seconds' worth.
+func _step(dt: float) -> void:
+	var k_fast := 1.0 - exp(-dt / 0.05)
+	var k_pitch := 1.0 - exp(-dt / 0.07)
+	var k_pan := 1.0 - exp(-dt / 0.15)
+	for i in _engines.size():
+		_vol[i] += (_t_vol[i] - _vol[i]) * k_fast
+		_pitch[i] += (_t_pitch[i] - _pitch[i]) * k_pitch
+		_load[i] += (_t_load[i] - _load[i]) * k_fast
+		_pan[i] += (_t_pan[i] - _pan[i]) * k_pan
+		var p := _engines[i]
+		p.volume_db = ENGINE_DB + linear_to_db(_vol[i]) if _vol[i] > 0.0005 else -80.0
+		p.pitch_scale = clampf(_pitch[i], 0.3, 3.0)
+		_lowpass[i].cutoff_hz = engine_cutoff(i)
+		_panner[i].pan = _pan[i]
+	if _skid:
+		_skid_level += (_skid_target - _skid_level) * k_fast
+		_skid.volume_db = SKID_DB + linear_to_db(_skid_level) if _skid_level > 0.003 else -80.0
+		_skid.pitch_scale = 0.85 + 0.25 * _skid_level
+
+
+## Jump straight to the targets (checks).
+func settle() -> void:
+	_step(10.0)
+
+
+func engine_player(i: int) -> AudioStreamPlayer:
+	return _engines[i]
+
+
+func engine_cutoff(i: int) -> float:
+	return lerpf(CUTOFF_OFF, CUTOFF_ON, _load[i] * _load[i])
+
+
+func engine_pan(i: int) -> float:
+	return _pan[i]
+
+
+func skid_player() -> AudioStreamPlayer:
+	return _skid
+
+
+func impact_player() -> AudioStreamPlayer:
+	return _impact
+
+
+# --------------------------------------------------------------------------
 # Mixer
 # --------------------------------------------------------------------------
 
 func _process(delta: float) -> void:
+	_step(delta)
 	if capturing:
 		_cap_frac += delta * MIX_RATE
 		var n := int(_cap_frac)
@@ -256,9 +367,6 @@ func mix(frames: int) -> PackedVector2Array:
 	br.resize(frames)
 	bl.fill(0.0)
 	br.fill(0.0)
-	for k in MAX_ENGINES:
-		_render_engine(k, bl, br, frames)
-	_render_gravel(bl, br, frames)
 	var fl := PackedFloat32Array()
 	var fr := PackedFloat32Array()
 	fl.resize(frames)
@@ -269,121 +377,6 @@ func mix(frames: int) -> PackedVector2Array:
 		_render_voice(voice, fl, fr, frames)
 	_voices = _voices.filter(func(vo: Dictionary) -> bool: return vo["t"] < vo["dur"])
 	return _master(bl, br, fl, fr, frames)
-
-
-func _render_engine(k: int, bl: PackedFloat32Array, br: PackedFloat32Array, frames: int) -> void:
-	var v := _vol[k]
-	var tv := _t_vol[k]
-	if v < 0.0005 and tv < 0.0005:
-		_vol[k] = tv
-		return
-	var inv := 1.0 / MIX_RATE
-	# Smoothing and filter coefficients update every 16 samples (~1.4 kHz):
-	# still zipper-free, and much cheaper in GDScript than per sample.
-	var blk := 16.0 * inv
-	var k_freq := 1.0 - exp(-blk / 0.045)
-	var k_vol := 1.0 - exp(-blk / 0.03)
-	var k_load := 1.0 - exp(-blk / 0.06)
-	var f := _freq[k]
-	var tf := _t_freq[k]
-	var ld := _load[k]
-	var tl := _t_load[k]
-	var ph := _ph[k]
-	var sp := _sub[k]
-	var jit := _jit[k]
-	var y1 := _lp1[k]
-	var y2 := _lp2[k]
-	var sub_amt: float = CAR_SUB[k]
-	# Pan moves slowly; once per block is smooth enough.
-	_pan[k] = lerpf(_pan[k], _t_pan[k], 0.3)
-	var gl := sqrt(0.5 * (1.0 - _pan[k]))
-	var gr := sqrt(0.5 * (1.0 + _pan[k]))
-	# Exhaust puffs are inaudible under the quiet AI engines: skip the noise there.
-	var puffs := tv > 0.1 or v > 0.1
-	var a := 0.0
-	for i in frames:
-		if (i & 15) == 0:
-			v += (tv - v) * k_vol
-			f += (tf - f) * k_freq
-			ld += (tl - ld) * k_load
-			a = minf(f * (2.5 + 8.0 * ld), 3000.0) * TAU * inv
-			a = a / (1.0 + a)
-		var dt := f * jit * inv
-		ph += dt
-		if ph >= 1.0:
-			ph -= 1.0
-			# New combustion cycle: rougher at low revs and under load.
-			jit = 1.0 + (randf() - 0.5) * (0.09 - 0.05 * minf(f / 100.0, 1.0) + 0.04 * ld)
-		# PolyBLEP saw: removes the aliasing that made the old one fizz.
-		var saw := 2.0 * ph - 1.0
-		if ph < dt:
-			var x := ph / dt
-			saw -= x + x - x * x - 1.0
-		elif ph > 1.0 - dt:
-			var x := (ph - 1.0) / dt
-			saw -= x * x + x + x + 1.0
-		# Sub-octave triangle: the lumpy four-stroke beat, without square-wave edges.
-		sp += dt * 0.5
-		if sp >= 1.0:
-			sp -= 1.0
-		var tri := 4.0 * absf(sp - 0.5) - 1.0
-		var src := saw * 0.7 + tri * sub_amt
-		if puffs:
-			# Exhaust breath: a noise puff at each firing.
-			var q := 1.0 - ph
-			src += (randf() - 0.5) * q * q * (0.35 + 0.5 * ld)
-		# Two-pole low-pass (a, above): on-throttle opens up, off-throttle is muffled.
-		y1 += (src - y1) * a
-		y2 += (y1 - y2) * a
-		var e := y2 * v * jit
-		bl[i] += e * gl
-		br[i] += e * gr
-	_vol[k] = v
-	_freq[k] = f
-	_load[k] = ld
-	_ph[k] = ph
-	_sub[k] = sp
-	_jit[k] = jit
-	_lp1[k] = y1
-	_lp2[k] = y2
-
-
-## Gravel: band-passed stereo hiss plus short crackle grains.
-func _render_gravel(bl: PackedFloat32Array, br: PackedFloat32Array, frames: int) -> void:
-	var hl := _hiss_level
-	var ht := _hiss_target
-	if hl < 0.005 and ht < 0.005:
-		_hiss_level = ht
-		return
-	var k_hiss := 1.0 - exp(-1.0 / (MIX_RATE * 0.05))
-	var hp_l := _hp_l
-	var hp_r := _hp_r
-	var bp_l := _bp_l
-	var bp_r := _bp_r
-	var grain := _grain
-	var glp := _grain_lp
-	for i in frames:
-		hl += (ht - hl) * k_hiss
-		var nl := randf() - 0.5
-		var nr := randf() - 0.5
-		hp_l += (nl - hp_l) * 0.25
-		hp_r += (nr - hp_r) * 0.25
-		bp_l += ((nl - hp_l) - bp_l) * 0.45
-		bp_r += ((nr - hp_r) - bp_r) * 0.45
-		if randf() < hl * 0.004:
-			grain = 0.6 + randf() * 0.6
-		grain *= 0.985
-		glp += ((randf() - 0.5) * grain - glp) * 0.5
-		var c := glp * hl * 0.38
-		bl[i] += bp_l * hl * 0.19 + c
-		br[i] += bp_r * hl * 0.19 + c
-	_hiss_level = hl
-	_hp_l = hp_l
-	_hp_r = hp_r
-	_bp_l = bp_l
-	_bp_r = bp_r
-	_grain = grain
-	_grain_lp = glp
 
 
 func _render_voice(v: Dictionary, fl: PackedFloat32Array, fr: PackedFloat32Array, frames: int) -> void:
@@ -418,14 +411,6 @@ func _render_voice(v: Dictionary, fl: PackedFloat32Array, fr: PackedFloat32Array
 				ph -= floorf(ph)
 				var env := minf(tt / 0.005, 1.0) * exp(-tt * 5.0) * minf((dur - tt) / 0.05, 1.0)
 				s = (4.0 * absf(ph - 0.5) - 1.0) * amp * env
-			"thud":
-				# Falling sine body + a short, dark noise crunch.
-				ph += base_f * (1.0 - tt / dur * 0.6) * inv
-				ph -= floorf(ph)
-				var env := 1.0 - tt / dur
-				lp += ((randf() * 2.0 - 1.0) - lp) * 0.18
-				var crunch := lp * maxf(0.0, 1.0 - tt / 0.06)
-				s = (sin(ph * TAU) * env * env + crunch) * amp * minf(tt / 0.002, 1.0)
 			"whoosh":
 				# Swept-filter noise that pans across the stereo field.
 				var w := sin(PI * tt / dur)

@@ -5,8 +5,9 @@ extends Node
 ##   --autotest        AI-only races on every track + an input smoke test; exits 0/1.
 ##   --shot=<dir>      Saves menu / race / results screenshots to <dir> (needs a display).
 ##   --demo=<seconds>  Plays an AI-driven 2P race on track --track=<i> then quits.
-##                     Pair with --write-movie to record gameplay footage, or with
-##                     --audio-render=<file.wav> to write just its sound (works headless).
+##                     Pair with --write-movie to record gameplay footage with sound
+##                     (--audio-render=<file.wav> writes only the synthesized beeps,
+##                     chimes and whooshes; engines, skids and crashes are recordings).
 ##   --touch           Starts in touch mode (phone layout) without touching the screen.
 
 enum Mode { MENU, RACE, RESULTS }
