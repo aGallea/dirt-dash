@@ -62,8 +62,10 @@ func _ready() -> void:
 			show_menu())
 	_touch.mute_pressed.connect(toggle_mute)
 	_touch.touch_mode_started.connect(_on_touch_mode_started)
-	# Ask for fullscreen on every tap until we have it: the first request can be
-	# refused, and players can leave fullscreen (Android back gesture).
+	# Fullscreen on the web is asked for by the page itself (export_presets.cfg,
+	# html/head_include): browsers only allow it from inside the tap's own event
+	# handler, and Godot sees the tap a frame later, so its own request made the
+	# first tap do nothing. Kept here as a fallback for other hosts.
 	_touch.touched.connect(func() -> void: WebShell.request_fullscreen(self))
 	_ui.add_child(_touch)
 	# Own layer so it covers menus and results too.
