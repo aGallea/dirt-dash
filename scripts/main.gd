@@ -5,7 +5,8 @@ extends Node
 ##   --autotest        AI-only races on every track + an input smoke test; exits 0/1.
 ##   --shot=<dir>      Saves menu / race / results screenshots to <dir> (needs a display).
 ##   --demo=<seconds>  Plays an AI-driven 2P race on track --track=<i> then quits.
-##                     Pair with --write-movie to record gameplay footage.
+##                     Pair with --write-movie to record gameplay footage, or with
+##                     --audio-render=<file.wav> to write just its sound (works headless).
 
 enum Mode { MENU, RACE, RESULTS }
 
@@ -244,12 +245,14 @@ func _run_demo(seconds: float, t_idx: int) -> void:
 	demo_humans = true
 	_menu.track_index = clampi(t_idx, 0, GameConfig.TRACKS.size() - 1)
 	start_race(2)
+	var wav_path := ""
 	for b in OS.get_cmdline_user_args():
 		if b.begins_with("--audio-render="):
+			wav_path = b.substr(15)
 			Sfx.capturing = true
-			await get_tree().create_timer(seconds).timeout
-			Sfx.save_capture(b.substr(15))
 	await get_tree().create_timer(seconds).timeout
+	if wav_path != "":
+		Sfx.save_capture(wav_path)
 	Sfx.shutdown()
 	get_tree().quit()
 

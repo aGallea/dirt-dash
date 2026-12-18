@@ -85,6 +85,13 @@ godot --path . --write-movie race.avi --fixed-fps 30 -- --demo=13 --track=0
 ffmpeg -ss 2.6 -t 9 -i race.avi -vf "fps=15,scale=800:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=96[p];[b][p]paletteuse" docs/gameplay.gif
 ```
 
+Add `--audio-render=<file.wav>` to `--demo` to write the race's sound to a WAV instead of the speakers.
+It works headless, which makes it handy for checking the synth after changes:
+
+```bash
+godot --headless --path . -- --demo=14 --track=0 --audio-render=/tmp/race.wav
+```
+
 ## Controls
 
 | | Drive | Nitro |
@@ -176,7 +183,7 @@ scripts/ main.gd         menu (with an attract-mode race behind it) -> race -> r
          track_renderer.gd  static procedural track art in two layers: ground (surface, hill shading,
                          ramps, mud/sand/ice, curbs, barriers) and overlay (bridge decks, tunnel roofs)
          skid_layer.gd   persistent skid marks in a SubViewport that is never cleared
-         audio_synth.gd  AudioStreamGenerator synth: engines, gravel hiss, beeps, chime, thud, whoosh
+         audio_synth.gd  AudioStreamGenerator synth: geared engines, gravel, beeps, chime, thud, whoosh
          game_config.gd  track list, car colours, lap options
          ui/             hud.gd, main_menu.gd, finish_screen.gd, ui_style.gd
          dev/track_check.gd  geometry validator
