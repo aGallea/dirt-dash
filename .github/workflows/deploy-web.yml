@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  GODOT_VERSION: "4.5"
+  GODOT_VERSION: "4.8"
 
 jobs:
   build:
