@@ -22,14 +22,25 @@ func _process(_delta: float) -> void:
 	queue_redraw()
 
 
+var _origin := Vector2.ZERO
+
+
+## Extra height taken by a second row of badges (online races with > 4 cars).
+func _badge_rows_extra() -> float:
+	return 38.0 if race.cars.size() > 5 else 0.0
+
+
 func _draw() -> void:
 	if race == null or not is_instance_valid(race):
 		return
 	# The HUD is laid out for 1280x720: keep it over the centred game area.
-	draw_set_transform(UIStyle.center_in(UIStyle.visible_rect(self), UIStyle.BASE_SIZE))
+	_origin = UIStyle.center_in(UIStyle.visible_rect(self), UIStyle.BASE_SIZE)
+	draw_set_transform(_origin)
 	_draw_badges()
+	draw_set_transform(_origin + Vector2(0, _badge_rows_extra()))
 	_draw_clock()
 	_draw_countdown()
+	draw_set_transform(_origin)
 	if not TouchControls.touch_mode:
 		_draw_string_outlined("M: mute   Esc: menu", Vector2(10, 712), 12, Color(1, 1, 1, 0.55), HORIZONTAL_ALIGNMENT_LEFT)
 
@@ -38,20 +49,24 @@ func _draw_badges() -> void:
 	var w := 196.0
 	var h := 34.0
 	var gap := 8.0
-	var total := w * 4.0 + gap * 3.0
+	# Up to 4 cars on one row; online races with more use rows of 5.
+	var per_row := 4 if race.cars.size() <= 4 else 5
+	var total := w * per_row + gap * (per_row - 1)
 	var x0 := (1280.0 - total) * 0.5
 	for car in race.cars:
-		var x := x0 + car.car_index * (w + gap)
+		var x := x0 + (car.car_index % per_row) * (w + gap)
+		var y := 4.0 + (car.car_index / per_row) * (h + 4.0)
+		draw_set_transform(_origin + Vector2(0, y - 4.0))
 		var r := Rect2(x, 4.0, w, h)
 		draw_rect(r, Color(0.06, 0.05, 0.04, 0.72))
 		draw_rect(Rect2(x, 4.0, 6.0, h), car.body_color)
-		if car.is_human:
+		if car.is_you if race.online else car.is_human:
 			draw_rect(r, Color(1, 1, 1, 0.8), false, 1.5)
 		# Position
 		var place_col := Color("ffd84a") if car.place == 1 else Color.WHITE
 		_draw_string_outlined(GameConfig.ordinal(car.place), Vector2(x + 12.0, 31.0), 22, place_col, HORIZONTAL_ALIGNMENT_LEFT)
 		# Driver tag + lap
-		var tag := ("P%d" % car.player_num) if car.is_human else "CPU"
+		var tag: String = car.display_name.left(9) if race.online else (("P%d" % car.player_num) if car.is_human else "CPU")
 		_draw_string_outlined(tag, Vector2(x + 62.0, 19.0), 12, car.body_color.lightened(0.3), HORIZONTAL_ALIGNMENT_LEFT)
 		var lap_txt := "FIN" if car.finished else "Lap %d/%d" % [clampi(car.laps_completed + 1, 1, race.total_laps), race.total_laps]
 		_draw_string_outlined(lap_txt, Vector2(x + 62.0, 34.0), 13, Color.WHITE, HORIZONTAL_ALIGNMENT_LEFT)

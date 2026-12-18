@@ -65,8 +65,9 @@ func show_results(results: Array, track_name: String, laps: int) -> void:
 	var winner_time := -1.0
 	var best := INF
 	var best_name := ""
+	_font_size = 18 if results.size() <= 6 else 14
 	for r in results:
-		var who: String = r["name"] + ("  (P%d)" % r["player"] if r["human"] else "  (CPU)")
+		var who: String = r["name"] + _who_suffix(r)
 		var time_txt := GameConfig.format_time(r["time"]) if r["finished"] else "DNF  %d/%d laps" % [r["laps"], laps]
 		var bl: float = r["best_lap"]
 		_rows.add_child(_row(GameConfig.ordinal(r["place"]), who, time_txt, GameConfig.format_time(bl), Color.WHITE if not r["human"] else Color("ffd84a"), r["color"]))
@@ -83,6 +84,19 @@ func show_results(results: Array, track_name: String, laps: int) -> void:
 	_rematch.grab_focus()
 
 
+var _font_size := 18
+
+
+## Offline: "(P1)" / "(CPU)". Online the name is the player's: mark only you
+## and the computer cars.
+func _who_suffix(r: Dictionary) -> String:
+	if r.get("you", false):
+		return "  (YOU)"
+	if not r["human"]:
+		return "  (CPU)"
+	return "" if r.has("car") and r.get("online", false) else "  (P%d)" % r["player"]
+
+
 func _recentre() -> void:
 	_panel.position = UIStyle.center_in(UIStyle.visible_rect(self), _panel.size)
 
@@ -96,7 +110,7 @@ func _row(a: String, b: String, c: String, d: String, col: Color, swatch: Color)
 	sw.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	h.add_child(sw)
 	for pair in [[a, 56], [b, 190], [c, 130], [d, 110]]:
-		var l := UIStyle.label(pair[0], 18, col, HORIZONTAL_ALIGNMENT_LEFT)
+		var l := UIStyle.label(pair[0], _font_size, col, HORIZONTAL_ALIGNMENT_LEFT)
 		l.custom_minimum_size = Vector2(pair[1], 0)
 		h.add_child(l)
 	return h

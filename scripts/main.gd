@@ -247,8 +247,64 @@ func _check_web_update_path() -> bool:
 	return ok
 
 
+## An online grid of 2 players + 3 computer cars, seen from the host (pid "a").
+func _check_online_roster() -> bool:
+	var ok := true
+	var r: Race = RaceScene.instantiate()
+	add_child(r)
+	if not r.has_method("setup_online"):
+		print("   FAIL: Race.setup_online missing")
+		r.queue_free()
+		print("[autotest] online roster: FAIL")
+		return false
+	var grid := [
+		{"car": 0, "pid": "a", "name": "Asaf"},
+		{"car": 1, "pid": "b", "name": "Dana"},
+		{"car": 2, "pid": null, "name": "CPU 1"},
+		{"car": 3, "pid": null, "name": "CPU 2"},
+		{"car": 4, "pid": null, "name": "CPU 3"},
+	]
+	r.call("setup_online", GameConfig.TRACKS[0], 3, grid, "a", true, 1234, null)
+	var fails: Array[String] = []
+	if r.cars.size() != 5:
+		fails.append("expected 5 cars, got %d" % r.cars.size())
+	else:
+		var local: Array[int] = []
+		for c in r.cars:
+			if c.get("local"):
+				local.append(c.car_index)
+		if local != [0, 2, 3, 4]:
+			fails.append("local cars %s" % [local])
+		if r.cars[1].driver != null:
+			fails.append("remote car has a driver")
+		for i in 5:
+			if r.cars[i].get("display_name") != grid[i]["name"]:
+				fails.append("car %d name %s" % [i, r.cars[i].get("display_name")])
+			if bool(r.cars[i].get("is_you")) != (i == 0):
+				fails.append("car %d is_you wrong" % i)
+		var res: Array = r.get_results()
+		if res.size() != 5 or not res[0].has("car"):
+			fails.append("results lack car index")
+	var cols: Array = GameConfig.CAR_COLORS
+	if cols.size() != 10:
+		fails.append("%d car colours" % cols.size())
+	for i in cols.size():
+		for j in range(i + 1, cols.size()):
+			var a: Color = cols[i]
+			var b: Color = cols[j]
+			if Vector3(a.r - b.r, a.g - b.g, a.b - b.b).length() < 0.25:
+				fails.append("colours %d and %d too alike" % [i, j])
+	for f in fails:
+		print("   FAIL: ", f)
+	ok = fails.is_empty()
+	r.queue_free()
+	print("[autotest] online roster: ", "ok" if ok else "FAIL")
+	return ok
+
+
 func _run_autotest() -> void:
 	var ok := _check_web_update_path()
+	ok = _check_online_roster() and ok
 	_menu.visible = false
 	for i in GameConfig.TRACKS.size():
 		track_index = i

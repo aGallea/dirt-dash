@@ -63,6 +63,12 @@ var is_human: bool = false
 var player_num: int = 0          ## 1 or 2 for humans, 0 for CPU.
 var driver: RefCounted = null    ## PlayerInput or AIDriver (has update(car, race, dt)).
 
+# Online races
+var owner_pid: String = ""       ## Player who owns this car; "" = computer car.
+var local: bool = true           ## Simulated on this device (else moved by network states).
+var display_name: String = ""    ## Player name shown online; "" = colour name.
+var is_you: bool = false         ## The car this device's player drives.
+
 # --- Inputs (written by driver) ---------------------------------------------
 var in_throttle: float = 0.0     ## -1 (brake/reverse) .. 1
 var in_steer: float = 0.0        ## -1 (left) .. 1 (right)

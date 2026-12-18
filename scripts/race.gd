@@ -22,6 +22,8 @@ var race_time: float = 0.0
 var attract_mode: bool = false     ## Menu background demo: all AI, no sounds, loops.
 var human_count: int = 0
 var finish_order: Array[Car] = []
+var online: bool = false
+var my_car: Car = null             ## Online: the car this device's player drives.
 
 var _renderer: TrackRenderer
 var _overlay: TrackRenderer        ## Bridge decks + tunnel roofs, drawn above ground-level cars.
@@ -38,9 +40,59 @@ var _last_beep: int = -1
 
 
 func setup(track_path: String, humans: int, laps: int, attract: bool = false, touch: TouchControls = null) -> void:
+	_build_scene(track_path, laps, attract)
+	human_count = humans
+	# Grid order: humans start at the back like an arcade "catch the pack".
+	var rng := RandomNumberGenerator.new()
+	rng.randomize()
+	for i in 4:
+		var human := i < humans
+		var car := _spawn_car(i, human, i + 1 if human else 0, 3 - i if humans > 0 else i)
+		if human:
+			car.driver = PlayerInput.new(i + 1, touch if i == 0 else null)
+		else:
+			car.driver = AIDriver.new(rng.randf_range(0.86, 0.98) if not attract else rng.randf_range(0.9, 0.98), rng.randi())
+	_update_standings()
+
+
+## Online race from the server's grid ([{car, pid|null, name}], in grid order).
+## This device simulates its player's car and, on the host, the computer cars;
+## every other car is moved by network states.
+func setup_online(track_path: String, laps: int, grid: Array, my_pid: String, is_host: bool,
+		seed_value: int, touch: TouchControls) -> void:
+	online = true
+	_build_scene(track_path, laps, false)
+	human_count = 0
+	for entry in grid:
+		var i: int = entry["car"]
+		var pid: String = entry["pid"] if entry["pid"] != null else ""
+		var mine := pid != "" and pid == my_pid
+		var car := _spawn_car(i, pid != "", 1 if mine else 0, i)
+		car.owner_pid = pid
+		car.display_name = entry["name"]
+		car.is_you = mine
+		if pid != "":
+			human_count += 1
+		if mine:
+			car.driver = PlayerInput.new(1, touch)
+			my_car = car
+		elif pid == "" and is_host:
+			car.driver = make_online_ai(seed_value, i)
+		else:
+			car.local = false
+	_update_standings()
+
+
+## The computer driver for online car i: the same on whichever device runs it.
+static func make_online_ai(seed_value: int, i: int) -> AIDriver:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value + i
+	return AIDriver.new(rng.randf_range(0.86, 0.98), seed_value + i)
+
+
+func _build_scene(track_path: String, laps: int, attract: bool) -> void:
 	track = TrackData.load_from_file(track_path)
 	total_laps = laps
-	human_count = humans
 	attract_mode = attract
 
 	# Draw order (z_index): ground track -10, ground marks -5, ground cars 0,
@@ -88,32 +140,24 @@ func setup(track_path: String, humans: int, laps: int, attract: bool = false, to
 	add_child(_camera)
 	_camera.make_current()
 
-	# Grid order: humans start at the back like an arcade "catch the pack".
-	var rng := RandomNumberGenerator.new()
-	rng.randomize()
-	for i in 4:
-		var car: Car = CarScene.instantiate()
-		var human := i < humans
-		_car_layer.add_child(car)
-		car.setup(i, human, i + 1 if human else 0)
-		if human:
-			car.driver = PlayerInput.new(i + 1, touch if i == 0 else null)
-		else:
-			car.driver = AIDriver.new(rng.randf_range(0.86, 0.98) if not attract else rng.randf_range(0.9, 0.98), rng.randi())
-		var grid_pos := 3 - i if humans > 0 else i
-		var slot := track.grid_slot(grid_pos)
-		car.position = slot["pos"]
-		car.rotation = slot["heading"]
-		var proj := track.project(car.position)
-		car.track_s = proj["s"]
-		car.track_index = proj["index"]
-		car.boosted.connect(_on_car_boosted)
-		car.landed.connect(_on_car_landed)
-		car.snow_theme = track.theme == "snow"
-		car.z = track.height_at(car.track_s)
-		car.ground_h = car.z
-		cars.append(car)
-	_update_standings()
+
+func _spawn_car(i: int, human: bool, pnum: int, grid_pos: int) -> Car:
+	var car: Car = CarScene.instantiate()
+	_car_layer.add_child(car)
+	car.setup(i, human, pnum)
+	var slot := track.grid_slot(grid_pos)
+	car.position = slot["pos"]
+	car.rotation = slot["heading"]
+	var proj := track.project(car.position)
+	car.track_s = proj["s"]
+	car.track_index = proj["index"]
+	car.boosted.connect(_on_car_boosted)
+	car.landed.connect(_on_car_landed)
+	car.snow_theme = track.theme == "snow"
+	car.z = track.height_at(car.track_s)
+	car.ground_h = car.z
+	cars.append(car)
+	return car
 
 
 func is_racing() -> bool:
@@ -160,6 +204,8 @@ func _tick_countdown(dt: float) -> void:
 
 func _simulate(dt: float) -> void:
 	for car in cars:
+		if not car.local:
+			continue
 		if car.driver:
 			car.driver.update(car, self, dt)
 		var proj := track.project(car.global_position, car.track_index)
@@ -177,8 +223,11 @@ func _simulate(dt: float) -> void:
 		var section := track.section_at(car.track_s)
 		car.on_deck = section == TrackData.Section.DECK
 		car.in_tunnel = section == TrackData.Section.TUNNEL
-		car.vertical_step(dt, track.height_at(car.track_s))
 		car.z_index = 10 if car.on_deck else 0
+		if not car.local:
+			car.update_fx(_skids_high if car.on_deck else _skids)
+			continue
+		car.vertical_step(dt, track.height_at(car.track_s))
 		_update_checkpoints(car)
 		car.update_fx(_skids_high if car.on_deck else _skids)
 	_markers.queue_redraw()
@@ -215,6 +264,8 @@ func _collide_cars() -> void:
 		for j in range(i + 1, cars.size()):
 			var a: Car = cars[i]
 			var b: Car = cars[j]
+			if not (a.local and b.local):
+				continue  # online pairs with a remote car are handled by the bump exchange
 			if absf(a.z - b.z) > 16.0:
 				continue  # one is on the bridge, the other underneath (or mid-jump)
 			var d := b.global_position - a.global_position
@@ -327,7 +378,10 @@ func get_results() -> Array:
 	for car in order:
 		res.append({
 			"place": car.place,
-			"name": GameConfig.CAR_NAMES[car.car_index],
+			"car": car.car_index,
+			"name": car.display_name if car.display_name != "" else GameConfig.CAR_NAMES[car.car_index],
+			"you": car.is_you,
+			"online": online,
 			"color": car.body_color,
 			"human": car.is_human,
 			"player": car.player_num,
@@ -449,11 +503,31 @@ func _update_audio() -> void:
 		Sfx.silence_engines()
 		return
 	var hiss := 0.0
-	for car in cars:
+	var voiced := _voiced_cars()
+	for v in voiced.size():
+		var car: Car = voiced[v]
 		var spd01 := clampf(car.speed() / car.max_speed, 0.0, 1.4)
 		var pan := (car.global_position.x - 640.0) / 640.0
-		Sfx.set_engine(car.car_index, spd01, car.is_boosting(), car.is_human, car.in_throttle,
+		var loud := car.is_you if online else car.is_human
+		Sfx.set_engine(v if online else car.car_index, spd01, car.is_boosting(), loud, car.in_throttle,
 				car.airborne, pan)
 		var soft := 0.4 if car.surface != TrackData.Surface.DIRT else 0.0
-		hiss += (car.slip + soft * spd01) * (1.0 if car.is_human else 0.4)
+		hiss += (car.slip + soft * spd01) * (1.0 if loud else 0.4)
 	Sfx.set_hiss(hiss)
+
+
+## Cars given an engine voice. Offline: all four. Online: your car plus the
+## three nearest to it (the synth has 4 voices).
+func _voiced_cars() -> Array[Car]:
+	if not online or my_car == null:
+		return cars
+	var others: Array[Car] = []
+	for car in cars:
+		if car != my_car:
+			others.append(car)
+	var at := my_car.global_position
+	others.sort_custom(func(a: Car, b: Car) -> bool:
+		return a.global_position.distance_squared_to(at) < b.global_position.distance_squared_to(at))
+	var out: Array[Car] = [my_car]
+	out.append_array(others.slice(0, 3))
+	return out
