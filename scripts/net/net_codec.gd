@@ -1,9 +1,9 @@
 class_name NetCodec
 extends RefCounted
 ## Binary race messages, forwarded by the relay to everyone else in the room.
-##   kind 1, car states: u32 race_ms, u8 count, then per car (34 bytes):
+##   kind 1, car states: s32 race_ms (negative during the countdown), u8 count, then per car (34 bytes):
 ##     u8 id, f32 x y angle vx vy z vz, s8 throttle steer, u8 flags, s8 laps, u8 checkpoint
-##   kind 2, bump: u8 target, u8 source, f32 impulse.x impulse.y spin, u32 race_ms
+##   kind 2, bump: u8 target, u8 source, f32 impulse.x impulse.y spin, s32 race_ms
 ## Little-endian. Malformed input decodes to {}.
 
 const KIND_STATES := 1
@@ -21,7 +21,7 @@ const F_IN_TUNNEL := 16
 static func encode_states(race_ms: int, states: Array) -> PackedByteArray:
 	var b := StreamPeerBuffer.new()
 	b.put_u8(KIND_STATES)
-	b.put_u32(race_ms)
+	b.put_32(race_ms)
 	b.put_u8(states.size())
 	for s: Dictionary in states:
 		b.put_u8(s["id"])
@@ -51,7 +51,7 @@ static func encode_bump(target: int, source: int, impulse: Vector2, spin: float,
 	b.put_float(impulse.x)
 	b.put_float(impulse.y)
 	b.put_float(spin)
-	b.put_u32(race_ms)
+	b.put_32(race_ms)
 	return b.data_array
 
 
@@ -64,7 +64,7 @@ static func decode(bytes: PackedByteArray) -> Dictionary:
 		KIND_STATES:
 			if bytes.size() < 6:
 				return {}
-			var race_ms := b.get_u32()
+			var race_ms := b.get_32()
 			var count := b.get_u8()
 			if bytes.size() != 6 + count * CAR_BYTES:
 				return {}
@@ -94,7 +94,7 @@ static func decode(bytes: PackedByteArray) -> Dictionary:
 			var d := {"kind": "bump", "target": b.get_u8(), "source": b.get_u8()}
 			d["impulse"] = Vector2(b.get_float(), b.get_float())
 			d["spin"] = b.get_float()
-			d["race_ms"] = b.get_u32()
+			d["race_ms"] = b.get_32()
 			return d
 	return {}
 

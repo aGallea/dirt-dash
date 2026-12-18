@@ -36,6 +36,7 @@ var _pwa_update: Callable = JavaScriptBridge.pwa_update
 var server_url: String = GameConfig.ONLINE_SERVER_URL   ## Relay address; "" hides ONLINE.
 var _online: OnlineMenu
 var _net: NetSession
+var _link: RaceLink                 ## Online race <-> session, while one runs.
 
 
 func _ready() -> void:
@@ -91,7 +92,11 @@ func _ready() -> void:
 	_menu.play_requested.connect(start_race)
 	_menu.track_changed.connect(_on_track_changed)
 	_menu.sound_toggled.connect(toggle_mute)
-	_results.rematch_requested.connect(func() -> void: start_race(last_humans))
+	_results.rematch_requested.connect(func() -> void:
+		if _net.code != "":
+			_back_to_lobby()
+		else:
+			start_race(last_humans))
 	_results.menu_requested.connect(show_menu)
 
 	var args := OS.get_cmdline_user_args()
@@ -160,6 +165,8 @@ func start_race(humans: int) -> void:
 
 
 func _new_race(humans: int, lap_count: int, attract: bool) -> void:
+	_unlink_race()
+	_results.set_online(false)
 	if race:
 		race.queue_free()
 		remove_child(race)
@@ -267,8 +274,74 @@ func _wire_online() -> void:
 	_online.settings_changed.connect(func(t: int, l: int, f: int) -> void: _net.send_settings(t, l, f))
 	_online.start_pressed.connect(func() -> void: _net.send_start())
 	_net.lobby_changed.connect(_on_lobby_changed)
+	_net.race_started.connect(_on_online_start)
+	_net.race_ended.connect(_on_online_ended)
 	_net.refused.connect(_on_net_refused)
 	_net.connection_failed.connect(_on_net_failed)
+
+
+func _unlink_race() -> void:
+	if _link:
+		_link.unlink()
+		_link = null
+
+
+## The host pressed START. Players in the lobby or on the results screen race;
+## anyone who joined mid-race isn't on the grid and waits for the next one.
+func _on_online_start(start: Dictionary) -> void:
+	if mode != Mode.ONLINE and mode != Mode.RESULTS:
+		return
+	var grid: Array = start.get("grid", [])
+	if not grid.any(func(g: Dictionary) -> bool: return g.get("pid") == _net.pid):
+		return
+	_unlink_race()
+	if race:
+		race.queue_free()
+		remove_child(race)
+	mode = Mode.RACE
+	_online.visible = false
+	_menu.visible = false
+	_results.visible = false
+	_dim.visible = false
+	_hud.visible = true
+	_touch.steer_mode = GameSettings.controls
+	_touch.visible = true
+	get_viewport().gui_release_focus()
+	race = RaceScene.instantiate()
+	add_child(race)
+	move_child(race, 0)
+	var t := clampi(int(start["track"]), 0, GameConfig.TRACKS.size() - 1)
+	race.setup_online(GameConfig.TRACKS[t], int(start["laps"]), grid, _net.pid, _net.is_host(),
+			int(start["seed"]), _touch)
+	race.net_rtt_ms = _net.clock.rtt_ms()
+	race.start_online(int(start["start_at"]), _net.server_now_ms)
+	_link = RaceLink.new(_net, race)
+	if demo_humans and race.my_car:
+		race.my_car.driver = AIDriver.new(0.97)
+	_hud.bind(race)
+
+
+func _on_online_ended(finishes: Array) -> void:
+	if race == null or not race.online or mode != Mode.RACE:
+		return
+	mode = Mode.RESULTS
+	_touch.visible = false
+	Sfx.silence_engines()
+	_hud.visible = true
+	_dim.visible = true
+	_results.set_online(true)
+	_results.show_results(race.online_results(finishes), race.track.name, race.total_laps)
+
+
+func _back_to_lobby() -> void:
+	mode = Mode.ONLINE
+	_results.visible = false
+	_hud.visible = false
+	_touch.visible = false
+	_dim.visible = true
+	_new_race(0, laps, true)
+	_online.visible = true
+	_online.show_lobby(_net.code, _net.players, _net.host_pid, _net.pid, _net.settings, _net.phase)
 
 
 func _refresh_online_button() -> void:
@@ -359,6 +432,20 @@ func _check_web_update_path() -> bool:
 	_update_waiting = false
 	print("[autotest] web update path: ", "ok" if ok else "FAIL")
 	return ok
+
+
+## Online races end 2.5 s after every player finishes, or 30 s after the first.
+func _check_online_end_rule() -> bool:
+	var fails: Array[String] = []
+	var cases := [[-1.0, -1.0, -1.0], [10.0, -1.0, 40.0], [10.0, 12.0, 14.5], [10.0, 39.0, 40.0]]
+	for c in cases:
+		var got: float = Race.online_end_time(c[0], c[1])
+		if not is_equal_approx(got, c[2]):
+			fails.append("first %s, all done %s: end %s (want %s)" % [c[0], c[1], got, c[2]])
+	for f in fails:
+		print("   FAIL: ", f)
+	print("[autotest] online end rule: ", "ok" if fails.is_empty() else "FAIL")
+	return fails.is_empty()
 
 
 ## Online menu and lobby screens, and what the game shows for each outcome.
@@ -505,6 +592,7 @@ func _run_autotest() -> void:
 	var ok := _check_web_update_path()
 	ok = _check_online_roster() and ok
 	ok = _check_online_menu() and ok
+	ok = _check_online_end_rule() and ok
 	_menu.visible = false
 	for i in GameConfig.TRACKS.size():
 		track_index = i

@@ -28,6 +28,13 @@ func local_is_new(a: int, b: int, race_ms: int) -> bool:
 	return not _recent(a, b, race_ms)
 
 
+## The cars still overlap here: an already-counted contact stays the same
+## contact until they part (the other car is seen reacting only after a delay).
+func still_touching(a: int, b: int, race_ms: int) -> void:
+	if _recent(a, b, race_ms):
+		_last[_key(a, b)] = race_ms
+
+
 ## Whether a received bump on our car target from source should be applied.
 ## If so it is counted, so a later local sighting of the same contact is skipped.
 func should_apply_remote(target: int, source: int, race_ms: int) -> bool:

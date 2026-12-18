@@ -54,6 +54,8 @@ func _draw_badges() -> void:
 	var total := w * per_row + gap * (per_row - 1)
 	var x0 := (1280.0 - total) * 0.5
 	for car in race.cars:
+		if car.gone:
+			continue
 		var x := x0 + (car.car_index % per_row) * (w + gap)
 		var y := 4.0 + (car.car_index / per_row) * (h + 4.0)
 		draw_set_transform(_origin + Vector2(0, y - 4.0))

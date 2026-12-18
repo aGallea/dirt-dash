@@ -30,6 +30,7 @@ func session() -> NetSession:
 
 func run(url: String) -> bool:
 	check(await _sessions(url) == true, "session section ran to the end")
+	check(await _race(url) == true, "race section ran to the end")
 	print("[online_check] %d checks, %d failed" % [_count, _fails])
 	print("[online_check] ", "PASS" if _fails == 0 else "FAIL")
 	return _fails == 0
@@ -77,5 +78,160 @@ func _sessions(url: String) -> bool:
 
 	b.leave()
 	check(await until(func() -> bool: return a.players.size() == 1), "leave removes the player at once")
+	a.leave()
+	return true
+
+
+## One client's race, wired to its session the way the game does it.
+func make_race(net: NetSession, start: Dictionary) -> Race:
+	var r: Race = load("res://scenes/Race.tscn").instantiate()
+	add_child(r)
+	r.setup_online(GameConfig.TRACKS[int(start["track"])], int(start["laps"]), start["grid"],
+			net.pid, net.is_host(), int(start["seed"]), null)
+	r.start_online(int(start["start_at"]), net.server_now_ms)
+	r.set_meta("link", RaceLink.new(net, r))
+	if r.my_car:
+		r.my_car.driver = AIDriver.new(0.97)   # drive itself, like the screenshot demo
+	return r
+
+
+func _two_in_a_room(url: String) -> Array[NetSession]:
+	var a := session()
+	var code := a.create_room(url, "Asaf")
+	await until(func() -> bool: return a.players.size() == 1)
+	var b := session()
+	b.join_room(url, code, "Dana")
+	await until(func() -> bool: return a.players.size() == 2 and b.players.size() == 2)
+	await until(func() -> bool: return a.clock.has_samples() and b.clock.has_samples())
+	return [a, b]
+
+
+func _start(a: NetSession, b: NetSession, laps: int) -> Array:
+	var starts := [{}, {}]
+	var grab_a := func(s: Dictionary) -> void: starts[0] = s
+	var grab_b := func(s: Dictionary) -> void: starts[1] = s
+	a.race_started.connect(grab_a)
+	b.race_started.connect(grab_b)
+	a.send_settings(0, laps, 0)
+	await until(func() -> bool: return int(b.settings.get("laps", 0)) == laps)
+	a.send_start()
+	await until(func() -> bool: return not starts[0].is_empty() and not starts[1].is_empty())
+	a.race_started.disconnect(grab_a)
+	b.race_started.disconnect(grab_b)
+	return starts
+
+
+func _race(url: String) -> bool:
+	var pair: Array[NetSession] = await _two_in_a_room(url)
+	var a := pair[0]
+	var b := pair[1]
+	var starts: Array = await _start(a, b, 3)
+	check(not starts[0].is_empty() and not starts[1].is_empty(), "both clients get the start")
+	if starts[0].is_empty() or starts[1].is_empty():
+		return true
+	var ra := make_race(a, starts[0])
+	var rb := make_race(b, starts[1])
+	check(ra.cars.size() == 2 and rb.cars.size() == 2, "two cars on each grid")
+	check(ra.cars[0].local and not ra.cars[1].local and rb.cars[1].local and not rb.cars[0].local,
+		"each client drives only its own car")
+
+	# Countdown ends together (server time of the switch to RACING).
+	var went := [-1, -1]
+	await until(func() -> bool:
+		if went[0] < 0 and ra.state == Race.State.RACING:
+			went[0] = a.server_now_ms()
+		if went[1] < 0 and rb.state == Race.State.RACING:
+			went[1] = b.server_now_ms()
+		return went[0] >= 0 and went[1] >= 0, 9000)
+	check(went[0] >= 0 and absi(went[0] - went[1]) < 50, "countdown ends together (%d vs %d)" % went)
+
+	# Each sees the other move: A's copy of car 1 trails B's real car 1 by the smoothing delay.
+	var history := {}
+	var t_end := Time.get_ticks_msec() + 3000
+	while Time.get_ticks_msec() < t_end:
+		await get_tree().physics_frame
+		history[rb.race_ms()] = rb.cars[1].global_position
+	var want_ms := ra.race_ms() - SnapshotBuffer.DELAY_MS
+	var best_ms := -1
+	for t: int in history:
+		if best_ms < 0 or absi(t - want_ms) < absi(best_ms - want_ms):
+			best_ms = t
+	var seen: Vector2 = ra.cars[1].global_position
+	var real: Vector2 = history[best_ms]
+	check(rb.cars[1].global_position.distance_to(rb.track.grid_slot(1)["pos"]) > 100.0, "B's car actually drove")
+	check(seen.distance_to(real) < 40.0, "A sees B's car where it was 100 ms ago (off by %.0f px)" % seen.distance_to(real))
+
+	# A bump pushes both cars, once each.
+	for r in [ra, rb]:
+		var mine: Car = r.my_car
+		mine.driver = null   # park: no driver, and no throttle left over from it
+		mine.in_throttle = 0.0
+		mine.in_steer = 0.0
+		mine.in_nitro = false
+		mine.velocity = Vector2.ZERO
+	await get_tree().create_timer(0.4).timeout
+	var slot: Dictionary = ra.track.grid_slot(6)
+	var p: Vector2 = slot["pos"]
+	var fwd := Vector2.RIGHT.rotated(float(slot["heading"]))
+	# Same spot, same height: teleporting keeps the old height, and a big
+	# height difference means "one on a bridge, one underneath" (no contact).
+	var ground: float = ra.track.height_at(float(ra.track.project(p)["s"]))
+	for r in [ra, rb]:
+		var mine: Car = r.my_car
+		mine.z = ground
+		mine.vz = 0.0
+		mine.airborne = false
+	rb.my_car.global_position = p
+	rb.my_car.velocity = Vector2.ZERO
+	await get_tree().create_timer(0.5).timeout
+	ra.my_car.global_position = p - fwd * 26.0
+	ra.my_car.rotation = fwd.angle()
+	ra.my_car.velocity = fwd * 150.0
+	var counts := func(r: Race) -> int: return r.bumps_taken
+	var a0: int = counts.call(ra)
+	var b0: int = counts.call(rb)
+	# Only the first contact: on a slope the stopped cars can roll into each other again later.
+	await get_tree().create_timer(0.4).timeout
+	check(counts.call(ra) - a0 == 1, "the bumping car is pushed back once (%d)" % (counts.call(ra) - a0))
+	check(counts.call(rb) - b0 == 1, "the bumped car on the other device is pushed once (%d)" % (counts.call(rb) - b0))
+
+	# Finish both, then the host ends the race and both see the same results.
+	var ended := [[], []]
+	var got_end := [false, false]
+	a.race_ended.connect(func(f: Array) -> void:
+		ended[0] = f
+		got_end[0] = true)
+	b.race_ended.connect(func(f: Array) -> void:
+		ended[1] = f
+		got_end[1] = true)
+	ra.finish_car(ra.my_car)
+	await get_tree().create_timer(0.3).timeout
+	rb.finish_car(rb.my_car)
+	check(await until(func() -> bool: return got_end[0] and got_end[1], 6000), "both clients get the race end")
+	check(ended[0].size() == 2 and ended[0] == ended[1], "same results on both (%s)" % [ended[0]])
+	if ended[0].size() == 2:
+		check(int(ended[0][0]["car"]) == 0 and float(ended[0][0]["time"]) <= float(ended[0][1]["time"]), "results ordered by time")
+		var res := ra.online_results(ended[0])
+		check(res.size() == 2 and res[0]["name"] == "Asaf" and res[0]["you"], "A's results list A first, marked as you")
+	check(await until(func() -> bool: return a.phase == "lobby" and b.phase == "lobby"), "back in the lobby")
+	ra.queue_free()
+	rb.queue_free()
+
+	# Second race: a frozen device's car fades, then a leaver's car is removed.
+	starts = await _start(a, b, 3)
+	ra = make_race(a, starts[0])
+	rb = make_race(b, starts[1])
+	await until(func() -> bool: return ra.state == Race.State.RACING, 9000)
+	await get_tree().create_timer(0.5).timeout
+	check(not ra.cars[1].net_stale, "a live remote car is not faded")
+	(rb.get_meta("link") as RaceLink).send_enabled = false
+	check(await until(func() -> bool: return ra.cars[1].net_stale, 1500), "a frozen device's car fades")
+	(rb.get_meta("link") as RaceLink).send_enabled = true
+	check(await until(func() -> bool: return not ra.cars[1].net_stale, 1500), "it comes back when data resumes")
+	b.leave()
+	check(await until(func() -> bool: return ra.cars[1].gone, 3000), "a player who leaves mid-race disappears")
+	check(not ra.cars[1].visible, "their car is hidden")
+	ra.queue_free()
+	rb.queue_free()
 	a.leave()
 	return true

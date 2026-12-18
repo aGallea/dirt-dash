@@ -85,6 +85,10 @@ func _clock() -> bool:
 	check(c.offset_ms() == 1000, "clock offset from lowest round trip (got %d)" % c.offset_ms())
 	check(c.rtt_ms() == 100, "round trip is the lowest seen")
 	check(c.server_now_ms(5000) == 6000, "server time from local time")
+	# The relay's clock is milliseconds since 1970: far beyond 32-bit numbers.
+	var big := ClockSync.new()
+	big.add_sample(1000, 1797605212250, 1080)
+	check(big.server_now_ms(2000) == 1797605213210, "real server timestamps don't overflow (got %d)" % big.server_now_ms(2000))
 	return true
 
 
@@ -178,6 +182,19 @@ func _bumps() -> bool:
 	check(not a2.local_is_new(0, 1, 1100), "same contact next frames is not new")
 	check(a2.local_is_new(0, 1, 1400), "a new contact after the window counts again")
 	check(b2.should_apply_remote(1, 0, 1400), "a received bump after the window applies")
+
+	# The other car is seen reacting only after a delay, so the cars can look
+	# overlapped for longer than the window: still the same contact.
+	var g := BumpBook.new()
+	g.note_local(0, 1, 1000)
+	for t in [1100, 1200, 1300]:
+		g.still_touching(0, 1, t)
+	check(not g.local_is_new(0, 1, 1350), "a contact that keeps touching is not counted again")
+	check(not g.should_apply_remote(0, 1, 1350), "nor is a late bump message for it")
+	check(g.local_is_new(0, 1, 1460), "a new contact after they part counts")
+	var h := BumpBook.new()
+	h.still_touching(2, 3, 1000)
+	check(h.local_is_new(2, 3, 1010), "touching with no counted contact doesn't block a new one")
 	return true
 
 

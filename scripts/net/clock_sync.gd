@@ -6,14 +6,16 @@ extends RefCounted
 
 const KEEP := 8
 
-var _samples: Array[Vector2i] = []   ## (rtt, offset)
+## [rtt, offset] pairs. Plain ints (64-bit): Vector2i would overflow on the
+## relay's clock, which counts milliseconds since 1970.
+var _samples: Array[Array] = []
 
 
 func add_sample(client_send_ms: int, server_ms: int, client_recv_ms: int) -> void:
 	var rtt := client_recv_ms - client_send_ms
 	if rtt < 0:
 		return
-	_samples.append(Vector2i(rtt, server_ms - (client_send_ms + rtt / 2)))
+	_samples.append([rtt, server_ms - (client_send_ms + rtt / 2)])
 	if _samples.size() > KEEP:
 		_samples.remove_at(0)
 
@@ -22,20 +24,22 @@ func has_samples() -> bool:
 	return not _samples.is_empty()
 
 
-func _best() -> Vector2i:
-	var best := Vector2i(1 << 30, 0)
+func _best() -> Array:
+	if _samples.is_empty():
+		return [0, 0]
+	var best: Array = _samples[0]
 	for s in _samples:
-		if s.x < best.x:
+		if int(s[0]) < int(best[0]):
 			best = s
-	return best if not _samples.is_empty() else Vector2i.ZERO
+	return best
 
 
 func offset_ms() -> int:
-	return _best().y
+	return int(_best()[1])
 
 
 func rtt_ms() -> int:
-	return _best().x
+	return int(_best()[0])
 
 
 func server_now_ms(client_now_ms: int) -> int:

@@ -51,6 +51,12 @@ func _ready() -> void:
 
 
 ## Phones: taller buttons for thumbs.
+## Online, "rematch" means going back to the room's lobby.
+func set_online(on: bool) -> void:
+	_rematch.text = "BACK TO LOBBY" if on else "REMATCH"
+	_rematch.custom_minimum_size.x = 220.0 if on else 180.0
+
+
 func apply_touch_mode() -> void:
 	for b in [_rematch, _menu_btn]:
 		b.custom_minimum_size = Vector2(200, 60)

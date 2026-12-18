@@ -26,5 +26,12 @@ for (let i = 0; i < 120 && !up && !/\[ERROR\]/.test(log); i++) {
 }
 if (!up) { console.error("relay did not start:\n" + log); process.exit(1); }
 
-const child = spawn(cmd, { shell: true, stdio: "inherit", env: { ...process.env, RELAY: `ws://localhost:${PORT}` } });
-child.on("exit", (code) => { stop(); process.exit(code ?? 1); });
+const child = spawn(cmd, { shell: true, stdio: "inherit", detached: true, env: { ...process.env, RELAY: `ws://localhost:${PORT}` } });
+// A game that fails to load never exits by itself: give up after 3 minutes.
+const limit = setTimeout(() => {
+  console.error("run.mjs: command timed out");
+  try { process.kill(-child.pid, "SIGKILL"); } catch {}
+  stop();
+  process.exit(1);
+}, 180000);
+child.on("exit", (code) => { clearTimeout(limit); stop(); process.exit(code ?? 1); });

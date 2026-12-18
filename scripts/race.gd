@@ -6,6 +6,9 @@ extends Node2D
 
 signal race_finished(results: Array)
 signal bump_out(bytes: PackedByteArray)   ## Online: a bump for a car owned by another device.
+signal states_out(bytes: PackedByteArray)  ## Online: states of the cars this device simulates.
+signal finish_out(car: int, time: float)   ## Online: a car this device simulates finished.
+signal end_out                             ## Online, host only: time to end the race.
 
 enum State { COUNTDOWN, RACING, FINISHED }
 
@@ -28,6 +31,13 @@ var my_car: Car = null             ## Online: the car this device's player drive
 var remote_buffers: Dictionary = {}  ## Online: car_index -> SnapshotBuffer for remote cars.
 var net_rtt_ms: int = 0              ## Online: round trip to the relay, for guessing "now".
 var _bumps := BumpBook.new()
+var online_host: bool = false        ## Online: this device runs the computer cars and ends the race.
+var bumps_taken: int = 0             ## Online: car-contact pushes applied to this device's cars.
+var _start_at_ms: int = 0            ## Online: server time of GO.
+var _clock: Callable                 ## Online: returns the server time in ms.
+var _send_tick: int = 0
+var _player_done: Dictionary = {}    ## Online: car_index -> race time a player's car finished.
+var _end_sent: bool = false
 
 var _renderer: TrackRenderer
 var _overlay: TrackRenderer        ## Bridge decks + tunnel roofs, drawn above ground-level cars.
@@ -65,6 +75,7 @@ func setup(track_path: String, humans: int, laps: int, attract: bool = false, to
 func setup_online(track_path: String, laps: int, grid: Array, my_pid: String, is_host: bool,
 		seed_value: int, touch: TouchControls) -> void:
 	online = true
+	online_host = is_host
 	_build_scene(track_path, laps, false)
 	human_count = 0
 	for entry in grid:
@@ -84,7 +95,15 @@ func setup_online(track_path: String, laps: int, grid: Array, my_pid: String, is
 			car.driver = make_online_ai(seed_value, i)
 		else:
 			car.local = false
+			remote_buffers[i] = SnapshotBuffer.new()
 	_update_standings()
+
+
+## Online: run the countdown and race clock from the relay's clock, so every
+## device says GO at the same moment and stamps states on the same timeline.
+func start_online(start_at_ms: int, clock: Callable) -> void:
+	_start_at_ms = start_at_ms
+	_clock = clock
 
 
 ## The computer driver for online car i: the same on whichever device runs it.
@@ -169,15 +188,28 @@ func is_racing() -> bool:
 
 
 func _physics_process(dt: float) -> void:
-	match state:
-		State.COUNTDOWN:
-			_tick_countdown(dt)
-		State.RACING, State.FINISHED:
-			race_time += dt if state == State.RACING else 0.0
+	if online and _clock.is_valid():
+		var t := (int(_clock.call()) - _start_at_ms) / 1000.0
+		if state == State.COUNTDOWN:
+			_set_countdown(3.0 + t)
+		if state != State.FINISHED:
+			race_time = t
+		_place_remote_cars()
+	else:
+		match state:
+			State.COUNTDOWN:
+				_tick_countdown(dt)
+			State.RACING, State.FINISHED:
+				race_time += dt if state == State.RACING else 0.0
 	_simulate(dt)
+	if online:
+		_send_states()
 	_update_standings()
 	if state == State.RACING:
-		_check_race_end(dt)
+		if online:
+			_check_online_end()
+		else:
+			_check_race_end(dt)
 	_update_audio()
 
 
@@ -190,7 +222,11 @@ func _process(delta: float) -> void:
 
 
 func _tick_countdown(dt: float) -> void:
-	countdown_t += dt
+	_set_countdown(countdown_t + dt)
+
+
+func _set_countdown(value: float) -> void:
+	countdown_t = value
 	var light := int(floor(countdown_t))
 	if countdown_t >= 0.0 and light != _last_beep and light <= 3:
 		_last_beep = light
@@ -208,7 +244,7 @@ func _tick_countdown(dt: float) -> void:
 
 func _simulate(dt: float) -> void:
 	for car in cars:
-		if not car.local:
+		if not car.local or car.gone:
 			continue
 		if car.driver:
 			car.driver.update(car, self, dt)
@@ -220,6 +256,8 @@ func _simulate(dt: float) -> void:
 		_collide_walls(car)
 	_collide_cars()
 	for car in cars:
+		if car.gone:
+			continue
 		var proj := track.project(car.global_position, car.track_index)
 		car.track_s = proj["s"]
 		car.track_lateral = proj["lateral"]
@@ -267,6 +305,8 @@ func _collide_cars() -> void:
 		for j in range(i + 1, cars.size()):
 			var a: Car = cars[i]
 			var b: Car = cars[j]
+			if a.gone or b.gone:
+				continue
 			if a.local and b.local:
 				_collide_local(a, b)
 			elif a.local or b.local:
@@ -295,7 +335,7 @@ func _collide_local(a: Car, b: Car) -> void:
 ## to the other device as a bump. BumpBook keeps each contact counted once.
 func _collide_remote(mine: Car, other: Car) -> void:
 	var buf: SnapshotBuffer = remote_buffers.get(other.car_index)
-	if buf == null:
+	if buf == null or other.net_stale:
 		return
 	var now := race_ms() + net_rtt_ms / 2
 	if buf.is_stale(now):
@@ -310,8 +350,10 @@ func _collide_remote(mine: Car, other: Car) -> void:
 		return
 	mine.global_position += c["push_a"]
 	if c["strength"] <= 0.0 or not _bumps.local_is_new(mine.car_index, other.car_index, race_ms()):
+		_bumps.still_touching(mine.car_index, other.car_index, race_ms())
 		return
 	_bumps.note_local(mine.car_index, other.car_index, race_ms())
+	bumps_taken += 1
 	mine.velocity += c["dv_a"]
 	mine.spin += c["spin_a"]
 	bump_out.emit(NetCodec.encode_bump(other.car_index, mine.car_index, c["dv_b"], c["spin_b"], race_ms()))
@@ -328,6 +370,7 @@ func apply_bump(d: Dictionary) -> void:
 	if not car.local or not _bumps.should_apply_remote(target, source, race_ms()):
 		return
 	var dv: Vector2 = d["impulse"]
+	bumps_taken += 1
 	car.velocity += dv
 	car.spin += float(d["spin"])
 	_contact_fx(car.global_position - dv.normalized() * Car.RADIUS, dv.length() * 2.0 / (1.0 + CarContact.RESTITUTION))
@@ -369,16 +412,30 @@ func _update_checkpoints(car: Car) -> void:
 	car.best_lap = minf(car.best_lap, lap_time)
 	car.on_lap_completed()
 	if car.laps_completed >= total_laps:
-		car.finished = true
-		car.finish_time = race_time
-		finish_order.append(car)
-		var ai := AIDriver.new(0.8)
-		ai.cruise = true
-		car.driver = ai
-		if not attract_mode and car.is_human:
-			Sfx.finish_fanfare()
-	elif not attract_mode and car.is_human:
+		finish_car(car)
+	elif not attract_mode and _is_players_own(car):
 		Sfx.lap_chime()
+
+
+## The car this device's player hears fanfares for: any human offline, only
+## your own car online.
+func _is_players_own(car: Car) -> bool:
+	return car.is_you if online else car.is_human
+
+
+func finish_car(car: Car) -> void:
+	car.finished = true
+	car.finish_time = race_time
+	finish_order.append(car)
+	var ai := AIDriver.new(0.8)
+	ai.cruise = true
+	car.driver = ai
+	if not attract_mode and _is_players_own(car):
+		Sfx.finish_fanfare()
+	if online:
+		finish_out.emit(car.car_index, race_time)
+		if car.owner_pid != "":
+			_player_done[car.car_index] = race_time
 
 
 func _update_standings() -> void:
@@ -513,6 +570,8 @@ func _on_car_landed(car: Car, impact: float) -> void:
 ## Cars inside a tunnel (or under a bridge deck) are hidden by the overlay;
 ## draw a small ring in their colour so players never lose their car.
 func _draw_markers() -> void:
+	if online:
+		_draw_name_tags()
 	for car in cars:
 		var hidden := car.in_tunnel
 		if not hidden and not car.on_deck:
@@ -524,6 +583,25 @@ func _draw_markers() -> void:
 		_markers.draw_arc(p, 9.0, 0.0, TAU, 20, Color(0, 0, 0, a * 0.6), 4.0)
 		_markers.draw_arc(p, 9.0, 0.0, TAU, 20, Color(car.body_color, a), 2.0)
 		_markers.draw_line(p + car.forward() * 6.0, p + car.forward() * 13.0, Color(car.body_color, a), 2.0)
+
+
+## Online: player names above cars, and a YOU marker over your own.
+func _draw_name_tags() -> void:
+	var font := ThemeDB.fallback_font
+	for car in cars:
+		if car.gone:
+			continue
+		var p := car.global_position + Vector2(0, -16.0 - car.air_height())
+		var text := "YOU" if car.is_you else car.display_name
+		var size := 13 if car.is_you else 10
+		var col := Color("ffd84a") if car.is_you else Color(1, 1, 1, 0.85 * car.modulate.a)
+		var w := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
+		var at := p + Vector2(-w * 0.5, -4.0)
+		_markers.draw_string_outline(font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, size, 3, Color(0, 0, 0, 0.8 * car.modulate.a))
+		_markers.draw_string(font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, size, col)
+		if car.is_you:
+			var tip := p + Vector2(0, 2)
+			_markers.draw_colored_polygon(PackedVector2Array([tip, tip + Vector2(-5, -6), tip + Vector2(5, -6)]), col)
 
 
 func _under_deck(car: Car) -> bool:
@@ -551,6 +629,146 @@ func _on_car_boosted(car: Car) -> void:
 		add_shake(2.0)
 
 
+# --------------------------------------------------------------------------
+# Online
+# --------------------------------------------------------------------------
+
+## Online races end 2.5 s after every player finishes, or 30 s after the first
+## one does, so one slow or stuck player can't hold everyone. -1 = not yet.
+static func online_end_time(first_finish: float, all_done_at: float) -> float:
+	if first_finish < 0.0:
+		return -1.0
+	var end := first_finish + 30.0
+	if all_done_at >= 0.0:
+		end = minf(end, all_done_at + 2.5)
+	return end
+
+
+func _check_online_end() -> void:
+	if not online_host or _end_sent:
+		return
+	var first := -1.0
+	var last := -1.0
+	var all_done := true
+	var players := 0
+	for car in cars:
+		if car.owner_pid == "" or car.gone:
+			continue
+		players += 1
+		if _player_done.has(car.car_index):
+			var t: float = _player_done[car.car_index]
+			first = t if first < 0.0 else minf(first, t)
+			last = maxf(last, t)
+		else:
+			all_done = false
+	var end := online_end_time(first, last if all_done and players > 0 else -1.0)
+	if end >= 0.0 and race_time >= end:
+		_end_sent = true
+		end_out.emit()
+
+
+## States from another device (kind 1) or a bump on one of our cars (kind 2).
+func receive(bytes: PackedByteArray) -> void:
+	var d := NetCodec.decode(bytes)
+	match d.get("kind", ""):
+		"states":
+			for s: Dictionary in d["states"]:
+				var id: int = s["id"]
+				if id < 0 or id >= cars.size():
+					continue
+				var car := cars[id]
+				if car.local or car.gone:
+					continue
+				var was_finished := car.finished
+				(remote_buffers[id] as SnapshotBuffer).push(int(d["race_ms"]), s)
+				NetCodec.apply_visuals(car, s)
+				if car.finished and not was_finished:
+					finish_order.append(car)
+					if car.owner_pid != "":
+						_player_done[id] = race_time
+		"bump":
+			apply_bump(d)
+
+
+## A player left: their car leaves the track for everyone.
+func on_dropped(pid: String) -> void:
+	for car in cars:
+		if car.owner_pid == pid and pid != "":
+			car.gone = true
+			car.visible = false
+			_player_done.erase(car.car_index)
+
+
+## Remote cars are drawn a little in the past, smoothed between states.
+func _place_remote_cars() -> void:
+	var now := race_ms()
+	for car in cars:
+		if car.local or car.gone:
+			continue
+		var buf: SnapshotBuffer = remote_buffers[car.car_index]
+		car.net_stale = buf.is_stale(now)
+		car.modulate.a = 0.35 if car.net_stale else 1.0
+		var s := buf.sample(now - SnapshotBuffer.DELAY_MS)
+		if s.is_empty():
+			continue
+		car.global_position = s["pos"]
+		car.rotation = s["angle"]
+		car.velocity = s["vel"]
+		car.z = s["z"]
+		car.vz = s["vz"]
+
+
+## 15 times a second (every 4th physics tick at 60 Hz).
+func _send_states() -> void:
+	_send_tick += 1
+	if _send_tick % 4 != 0:
+		return
+	var states: Array = []
+	for car in cars:
+		if car.local and not car.gone:
+			states.append(NetCodec.car_state(car))
+	if not states.is_empty():
+		states_out.emit(NetCodec.encode_states(race_ms(), states))
+
+
+## Results from the relay's finish list: finishers by time, then the rest by
+## how far they got. Cars whose players left are not listed.
+func online_results(finishes: Array) -> Array:
+	var times := {}
+	for f: Dictionary in finishes:
+		times[int(f["car"])] = float(f["time"])
+	var order: Array[Car] = []
+	for car in cars:
+		if not car.gone:
+			order.append(car)
+	order.sort_custom(func(a: Car, b: Car) -> bool:
+		var ta := times.has(a.car_index)
+		var tb := times.has(b.car_index)
+		if ta and tb:
+			return times[a.car_index] < times[b.car_index]
+		if ta != tb:
+			return ta
+		return a.progress > b.progress)
+	var res: Array = []
+	for i in order.size():
+		var car := order[i]
+		res.append({
+			"place": i + 1,
+			"car": car.car_index,
+			"name": car.display_name if car.display_name != "" else GameConfig.CAR_NAMES[car.car_index],
+			"you": car.is_you,
+			"online": true,
+			"color": car.body_color,
+			"human": car.owner_pid != "",
+			"player": car.player_num,
+			"finished": times.has(car.car_index),
+			"time": times.get(car.car_index, 0.0),
+			"best_lap": car.best_lap,
+			"laps": maxi(car.laps_completed, 0),
+		})
+	return res
+
+
 func _update_audio() -> void:
 	if attract_mode:
 		Sfx.silence_engines()
@@ -576,7 +794,7 @@ func _voiced_cars() -> Array[Car]:
 		return cars
 	var others: Array[Car] = []
 	for car in cars:
-		if car != my_car:
+		if car != my_car and not car.gone:
 			others.append(car)
 	var at := my_car.global_position
 	others.sort_custom(func(a: Car, b: Car) -> bool:
