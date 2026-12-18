@@ -14,8 +14,17 @@ const CAR_COLORS: Array[Color] = [
 	Color("3a6fe2"),  # Blue
 	Color("f2c21b"),  # Yellow
 	Color("37b24d"),  # Green
+	Color("ff7a00"),  # Orange
+	Color("9b4de2"),  # Purple
+	Color("2ec4d6"),  # Cyan
+	Color("ff6fb5"),  # Pink
+	Color("a6e22e"),  # Lime
+	Color("1f2a6b"),  # Navy
 ]
-const CAR_NAMES: Array[String] = ["Red", "Blue", "Yellow", "Green"]
+const CAR_NAMES: Array[String] = ["Red", "Blue", "Yellow", "Green", "Orange", "Purple", "Cyan", "Pink", "Lime", "Navy"]
+const MAX_CARS := 10            ## Online races; offline races use 4.
+const NET_PROTOCOL := 1         ## Bump when online messages change; the server refuses other versions.
+const ONLINE_SERVER_URL := "wss://dirt-dash-rooms.dirt-dash-rooms.workers.dev"   ## wss://… of the relay; empty hides ONLINE.
 
 const DEFAULT_LAPS := 5
 const LAP_OPTIONS: Array[int] = [3, 5, 7, 10]

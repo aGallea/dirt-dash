@@ -67,6 +67,23 @@ godot --headless --path . --export-release "Web" build/web/index.html
 cd build/web && python3 -m http.server 8000   # then open http://localhost:8000
 ```
 
+## Online races
+
+Race friends on other phones or computers, up to 10 cars.
+
+1. One player taps **PLAY ONLINE**, types a name and taps **CREATE**. The lobby shows a 4-letter room
+   code: send it to your friends (switching apps to share it is fine; you keep your place for 2 minutes).
+2. The others tap **PLAY ONLINE**, type the code and tap **JOIN**.
+3. The host picks the track, laps and **computer drivers** (off, fill to 4, or fill to 8), then taps **START**.
+
+Each device drives its own car and sees the others about a tenth of a second behind. Bumps push both cars.
+The race ends 2.5 s after the last player finishes, or 30 s after the winner. If the host leaves, the next
+player becomes host and takes over the computer drivers. A player who drops out has 5 s to come back.
+
+The rooms run on a small Cloudflare Worker in `server/` (see `server/README.md`). On Cloudflare's free plan
+that's roughly 3–4 hours of full 10-car racing per day, and much more with fewer players. Past the daily
+limit, new rooms fail until midnight UTC.
+
 ## Running it
 
 1. Install **Godot 4.8** (the project and CI use 4.8 stable); the standard build works and you don't need .NET.
@@ -209,13 +226,21 @@ scripts/ main.gd         menu (with an attract-mode race behind it) -> race -> r
          track_renderer.gd  static procedural track art in two layers: ground (surface, hill shading,
                          ramps, mud/sand/ice, curbs, barriers) and overlay (bridge decks, tunnel roofs)
          skid_layer.gd   persistent skid marks in a SubViewport that is never cleared
-         audio_synth.gd  AudioStreamGenerator synth: geared engines, gravel, beeps, chime, thud, whoosh
+         audio_synth.gd  sound: recorded engines (geared pitch), skid and impacts; synthesized beeps,
+                         chime and whoosh
+         net/            online: net_session.gd (room connection), race_link.gd (race <-> session),
+                         net_codec.gd (binary messages), clock_sync.gd, snapshot_buffer.gd, bump_book.gd
          game_config.gd  track list, car colours, lap options
          ui/             hud.gd, main_menu.gd, finish_screen.gd, ui_style.gd,
                          touch_controls.gd (on-screen wheel/stick + buttons), rotate_overlay.gd
          dev/track_check.gd  geometry validator
          dev/touch_check.gd  touch controls, steering, settings and menu checks
          dev/make_icons.gd   draws icons/ (home-screen and window icons)
+         dev/audio_check.gd  sound checks
+         dev/net_check.gd    online messages, clock and smoothing checks
+         dev/online_check.gd game clients racing through a relay (see server/README.md)
+assets/audio/            engine, skid and impact recordings (CC0, credits in its README)
+server/                  online rooms relay (Cloudflare Worker + Durable Object)
 icons/   icon_144.png, icon_180.png, icon_512.png (generated)
 tracks/  red_canyon.json, switchback_ridge.json, overpass_eight.json, frostbite_pass.json
 ```

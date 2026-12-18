@@ -1,0 +1,16 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "dirt-dash-rooms",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+  "durable_objects": {
+    "bindings": [{ "name": "ROOMS", "class_name": "Room" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
+  // Grace periods (ms). Tests override them with --var to run fast.
+  "vars": {
+    "LOBBY_GRACE_MS": "120000",
+    "EMPTY_ROOM_MS": "120000",
+    "RACE_GRACE_MS": "5000"
+  }
+}
