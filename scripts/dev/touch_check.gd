@@ -7,8 +7,14 @@ var _count := 0
 
 
 func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
 	_steer_math()
 	_layout_math()
+	# A runtime error aborts a section silently, so each one must report back.
+	check(await _controls() == true, "controls section ran to the end")
 	print("[touch_check] %d checks, %d failed" % [_count, _fails])
 	print("[touch_check] ", "PASS" if _fails == 0 else "FAIL")
 	quit(0 if _fails == 0 else 1)
@@ -39,3 +45,102 @@ func _layout_math() -> void:
 	check(UIStyle.center_in(phone, Vector2(440, 500)) == Vector2(560, 110), "centre in phone-wide rect")
 	check(UIStyle.center_in(Rect2(0, 0, 1280, 720), Vector2(440, 500)) == Vector2(420, 110), "centre in 16:9 rect")
 	check(UIStyle.center_in(Rect2(-140, 0, 1560, 720), Vector2(0, 0)) == Vector2(640, 360), "centre honours rect origin")
+
+
+# --------------------------------------------------------------------------
+# TouchControls: synthetic touches in canvas coordinates.
+# --------------------------------------------------------------------------
+
+func _touch(tc: Control, idx: int, pos: Vector2, pressed: bool) -> void:
+	var e := InputEventScreenTouch.new()
+	e.index = idx
+	e.position = pos
+	e.pressed = pressed
+	tc._input(e)
+
+
+func _drag(tc: Control, idx: int, pos: Vector2) -> void:
+	var e := InputEventScreenDrag.new()
+	e.index = idx
+	e.position = pos
+	tc._input(e)
+
+
+func _controls() -> bool:
+	TouchControls.touch_mode = false
+	var tc := TouchControls.new()
+	root.add_child(tc)
+	await process_frame
+	var r: Dictionary = tc.layout_rects(UIStyle.visible_rect(tc))
+	for key in ["steer", "gas", "brake", "nitro", "fire", "menu", "mute"]:
+		check(r.has(key) and r[key] is Rect2, "layout has " + key)
+	var view := UIStyle.visible_rect(tc)
+	var game := Rect2(UIStyle.center_in(view, UIStyle.BASE_SIZE), UIStyle.BASE_SIZE)
+
+	# First touch anywhere turns touch mode on (even on the track area).
+	_touch(tc, 0, game.get_center(), true)
+	_touch(tc, 0, game.get_center(), false)
+	check(TouchControls.touch_mode, "first touch enables touch mode")
+	check(tc.throttle == 0.0 and not tc.nitro, "track-area touch drives nothing")
+
+	# GAS keeps its finger even when the thumb slides off it.
+	var gas: Rect2 = r["gas"]
+	_touch(tc, 1, gas.get_center(), true)
+	check(tc.throttle == 1.0, "gas pressed")
+	_drag(tc, 1, game.get_center())
+	check(tc.throttle == 1.0, "gas held after sliding off")
+	_touch(tc, 1, game.get_center(), false)
+	check(tc.throttle == 0.0, "gas released")
+
+	# GAS + BRAKE together cancel.
+	_touch(tc, 1, gas.get_center(), true)
+	_touch(tc, 2, (r["brake"] as Rect2).get_center(), true)
+	check(tc.throttle == 0.0, "gas + brake = 0")
+	_touch(tc, 1, gas.get_center(), false)
+	check(tc.throttle == -1.0, "brake alone = reverse")
+	_touch(tc, 2, (r["brake"] as Rect2).get_center(), false)
+
+	# NITRO while holding GAS.
+	_touch(tc, 1, gas.get_center(), true)
+	_touch(tc, 3, (r["nitro"] as Rect2).get_center(), true)
+	check(tc.nitro and tc.throttle == 1.0, "nitro + gas together")
+	# Losing focus releases everything.
+	tc.release_all()
+	check(tc.throttle == 0.0 and not tc.nitro, "release_all clears gas and nitro")
+	_touch(tc, 1, gas.get_center(), false)
+	_touch(tc, 3, (r["nitro"] as Rect2).get_center(), false)
+	tc._notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
+	_touch(tc, 1, gas.get_center(), true)
+	tc._notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
+	check(tc.throttle == 0.0, "focus out releases gas")
+	_touch(tc, 1, gas.get_center(), false)
+
+	# Wheel: a quarter turn clockwise from the top.
+	tc.steer_mode = "wheel"
+	var steer: Rect2 = r["steer"]
+	var c := steer.get_center()
+	var rad := steer.size.x * 0.4
+	_touch(tc, 4, c + Vector2(0, -rad), true)
+	for i in range(1, 7):
+		var a := -PI / 2.0 + (PI / 2.0) * i / 6.0
+		_drag(tc, 4, c + Vector2(cos(a), sin(a)) * rad)
+	check(absf(tc.wheel_swept - PI / 2.0) < 0.01, "wheel quarter turn clockwise = PI/2 (got %.3f)" % tc.wheel_swept)
+	check(tc.steering_held, "wheel held")
+	_touch(tc, 4, c + Vector2(rad, 0), false)
+	check(tc.wheel_swept == 0.0 and not tc.steering_held, "wheel springs back on release")
+
+	# Stick: push to the right edge.
+	tc.steer_mode = "stick"
+	_touch(tc, 5, c, true)
+	_drag(tc, 5, c + Vector2(steer.size.x, 0))
+	check(absf(tc.stick.x - 1.0) < 0.01 and absf(tc.stick.y) < 0.01, "stick full right (got %s)" % tc.stick)
+	_touch(tc, 5, c + Vector2(steer.size.x, 0), false)
+	check(tc.stick == Vector2.ZERO, "stick re-centres on release")
+
+	# Hidden (menus): touches don't drive.
+	tc.visible = false
+	_touch(tc, 6, gas.get_center(), true)
+	check(tc.throttle == 0.0, "hidden controls ignore touches")
+	_touch(tc, 6, gas.get_center(), false)
+	tc.queue_free()
+	return true
