@@ -31,6 +31,7 @@ var my_car: Car = null             ## Online: the car this device's player drive
 var remote_buffers: Dictionary = {}  ## Online: car_index -> SnapshotBuffer for remote cars.
 var net_rtt_ms: int = 0              ## Online: round trip to the relay, for guessing "now".
 var _bumps := BumpBook.new()
+var _seed: int = 0                     ## Online: race seed, for computer drivers on handover.
 var online_host: bool = false        ## Online: this device runs the computer cars and ends the race.
 var bumps_taken: int = 0             ## Online: car-contact pushes applied to this device's cars.
 var _start_at_ms: int = 0            ## Online: server time of GO.
@@ -76,6 +77,7 @@ func setup_online(track_path: String, laps: int, grid: Array, my_pid: String, is
 		seed_value: int, touch: TouchControls) -> void:
 	online = true
 	online_host = is_host
+	_seed = seed_value
 	_build_scene(track_path, laps, false)
 	human_count = 0
 	for entry in grid:
@@ -104,6 +106,36 @@ func setup_online(track_path: String, laps: int, grid: Array, my_pid: String, is
 func start_online(start_at_ms: int, clock: Callable) -> void:
 	_start_at_ms = start_at_ms
 	_clock = clock
+
+
+## Online: the host changed. If it's us, take over every computer car from
+## its latest received state, so it carries on from where others last saw it.
+func set_owner_ai(is_host: bool) -> void:
+	online_host = is_host
+	if not is_host:
+		return
+	for car in cars:
+		if car.owner_pid != "" or car.local or car.gone:
+			continue
+		var buf: SnapshotBuffer = remote_buffers.get(car.car_index)
+		if buf:
+			var s := buf.extrapolated(race_ms())
+			if not s.is_empty():
+				car.global_position = s["pos"]
+				car.rotation = s["angle"]
+				car.velocity = s["vel"]
+				car.z = s["z"]
+				car.vz = s["vz"]
+			remote_buffers.erase(car.car_index)
+		car.local = true
+		car.net_stale = false
+		car.modulate.a = 1.0
+		if car.finished:
+			var ai := AIDriver.new(0.8)
+			ai.cruise = true
+			car.driver = ai
+		else:
+			car.driver = make_online_ai(_seed, car.car_index)
 
 
 ## The computer driver for online car i: the same on whichever device runs it.

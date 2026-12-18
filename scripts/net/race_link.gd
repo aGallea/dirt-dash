@@ -18,6 +18,11 @@ func _init(session: NetSession, r: Race) -> void:
 	race.end_out.connect(net.send_end)
 	net.binary_received.connect(race.receive)
 	net.player_dropped.connect(race.on_dropped)
+	net.host_changed.connect(_on_host_changed)
+
+
+func _on_host_changed(_pid: String) -> void:
+	race.set_owner_ai(net.is_host())
 
 
 func _send(bytes: PackedByteArray) -> void:
@@ -30,3 +35,5 @@ func unlink() -> void:
 		net.binary_received.disconnect(race.receive)
 	if net.player_dropped.is_connected(race.on_dropped):
 		net.player_dropped.disconnect(race.on_dropped)
+	if net.host_changed.is_connected(_on_host_changed):
+		net.host_changed.disconnect(_on_host_changed)

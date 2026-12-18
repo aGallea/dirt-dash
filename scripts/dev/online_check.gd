@@ -31,6 +31,7 @@ func session() -> NetSession:
 func run(url: String) -> bool:
 	check(await _sessions(url) == true, "session section ran to the end")
 	check(await _race(url) == true, "race section ran to the end")
+	check(await _handover(url) == true, "handover section ran to the end")
 	print("[online_check] %d checks, %d failed" % [_count, _fails])
 	print("[online_check] ", "PASS" if _fails == 0 else "FAIL")
 	return _fails == 0
@@ -234,4 +235,73 @@ func _race(url: String) -> bool:
 	ra.queue_free()
 	rb.queue_free()
 	a.leave()
+	return true
+
+
+## Three players and one computer car: the host runs it, and when the host
+## leaves mid-race the next host takes it over without it stopping.
+func _handover(url: String) -> bool:
+	var a := session()
+	var code := a.create_room(url, "Asaf")
+	await until(func() -> bool: return a.players.size() == 1)
+	var b := session()
+	b.join_room(url, code, "Dana")
+	var c := session()
+	c.join_room(url, code, "Noa")
+	await until(func() -> bool: return a.players.size() == 3 and c.players.size() == 3)
+	await until(func() -> bool: return b.clock.has_samples() and c.clock.has_samples())
+	var starts := [{}, {}, {}]
+	var nets: Array[NetSession] = [a, b, c]
+	for k in 3:
+		var kk := k
+		nets[k].race_started.connect(func(st: Dictionary) -> void: starts[kk] = st, CONNECT_ONE_SHOT)
+	a.send_settings(0, 5, 4)
+	await until(func() -> bool: return int(c.settings.get("fill", 0)) == 4)
+	a.send_start()
+	check(await until(func() -> bool: return starts.all(func(st: Dictionary) -> bool: return not st.is_empty())),
+		"three clients get the start")
+	if starts.any(func(st: Dictionary) -> bool: return st.is_empty()):
+		return true
+	var ra := make_race(a, starts[0])
+	var rb := make_race(b, starts[1])
+	var rc := make_race(c, starts[2])
+	check(ra.cars.size() == 4, "three players and a computer car (%d cars)" % ra.cars.size())
+	if ra.cars.size() != 4:
+		return true
+	check(ra.cars[3].owner_pid == "" and ra.cars[3].local, "the host drives the computer car")
+	await until(func() -> bool: return rc.state == Race.State.RACING, 9000)
+	await get_tree().create_timer(1.0).timeout
+	check(not rb.cars[3].local and not rc.cars[3].local, "non-hosts never simulate the computer car")
+	check(rc.cars[3].global_position.distance_to(ra.cars[3].global_position) < 60.0,
+		"others see the computer car where the host has it")
+
+	# The host leaves mid-race.
+	(ra.get_meta("link") as RaceLink).unlink()
+	ra.queue_free()
+	a.leave()
+	check(await until(func() -> bool: return b.is_host(), 2000), "the next player becomes host")
+	check(await until(func() -> bool: return rb.cars[3].local, 1500), "the new host takes over the computer car")
+	check(not rc.cars[3].local, "other non-hosts still don't simulate it")
+	# Watch it from the third device: it keeps moving, never stuck for long.
+	var last := rc.cars[3].global_position
+	var still_since := Time.get_ticks_msec()
+	var longest := 0
+	var moved := 0.0
+	var end := Time.get_ticks_msec() + 2000
+	while Time.get_ticks_msec() < end:
+		await get_tree().process_frame
+		var pos := rc.cars[3].global_position
+		var now := Time.get_ticks_msec()
+		if pos.distance_to(last) > 0.5:
+			moved += pos.distance_to(last)
+			last = pos
+			still_since = now
+		longest = maxi(longest, now - still_since)
+	check(longest < 500, "the computer car never stops for long after the handover (%d ms)" % longest)
+	check(moved > 100.0, "it keeps driving (%.0f px in 2 s)" % moved)
+	check(not rc.cars[3].net_stale, "and isn't faded")
+	rb.queue_free()
+	rc.queue_free()
+	b.leave()
+	c.leave()
 	return true
