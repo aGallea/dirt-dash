@@ -10,9 +10,17 @@ extends Control
 signal menu_pressed
 signal mute_pressed
 signal touch_mode_started
+## The session's first touch, while its event is being handled (browsers only
+## allow fullscreen from inside an input event).
+signal first_touch
 
-## True from the first touch of the session (shared by every instance).
+## True from the first touch of the session, or from load on phones.
 static var touch_mode: bool = false
+static var _touched: bool = false
+
+
+static func reset_first_touch() -> void:
+	_touched = false
 
 ## "wheel" or "stick".
 var steer_mode: String = "wheel"
@@ -89,9 +97,12 @@ func _notification(what: int) -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if event is InputEventScreenTouch and event.pressed and not touch_mode:
-		touch_mode = true
-		touch_mode_started.emit()
+	if event is InputEventScreenTouch and event.pressed and not _touched:
+		_touched = true
+		first_touch.emit()
+		if not touch_mode:
+			touch_mode = true
+			touch_mode_started.emit()
 		queue_redraw()
 	if not is_visible_in_tree():
 		return

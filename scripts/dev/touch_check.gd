@@ -18,6 +18,7 @@ func _run() -> void:
 	check(_settings() == true, "settings section ran to the end")
 	check(await _driving() == true, "driving section ran to the end")
 	check(await _menu() == true, "menu section ran to the end")
+	check(_web_app() == true, "web app section ran to the end")
 	print("[touch_check] %d checks, %d failed" % [_count, _fails])
 	print("[touch_check] ", "PASS" if _fails == 0 else "FAIL")
 	quit(0 if _fails == 0 else 1)
@@ -140,6 +141,19 @@ func _controls() -> bool:
 	_touch(tc, 5, c + Vector2(steer.size.x, 0), false)
 	check(tc.stick == Vector2.ZERO, "stick re-centres on release")
 
+	# Phones start in touch mode; the first touch must still be reported (fullscreen).
+	var tc2 := TouchControls.new()
+	root.add_child(tc2)
+	var firsts := [0]
+	tc2.first_touch.connect(func() -> void: firsts[0] += 1)
+	TouchControls.touch_mode = true
+	TouchControls.reset_first_touch()
+	_touch(tc2, 0, game.get_center(), true)
+	_touch(tc2, 0, game.get_center(), false)
+	_touch(tc2, 0, game.get_center(), true)
+	check(firsts[0] == 1, "first_touch fires once even when touch mode was already on (got %d)" % firsts[0])
+	tc2.queue_free()
+
 	# Hidden (menus): touches don't drive.
 	tc.visible = false
 	_touch(tc, 6, gas.get_center(), true)
@@ -244,4 +258,23 @@ func _menu() -> bool:
 	fin.apply_touch_mode()
 	check(fin._rematch.custom_minimum_size.y >= 56.0, "results buttons tall in touch mode")
 	fin.queue_free()
+	return true
+
+
+func _web_app() -> bool:
+	check(RotateOverlay.should_show(Rect2(0, 0, 720, 1280), true), "portrait phone shows rotate prompt")
+	check(not RotateOverlay.should_show(Rect2(0, 0, 1560, 720), true), "landscape phone: no prompt")
+	check(not RotateOverlay.should_show(Rect2(0, 0, 720, 1280), false), "tall desktop window without touch: no prompt")
+	var cfg := ConfigFile.new()
+	check(cfg.load("res://export_presets.cfg") == OK, "export presets load")
+	var o := "preset.0.options"
+	check(cfg.get_value(o, "progressive_web_app/enabled", false) == true, "PWA enabled")
+	check(cfg.get_value(o, "progressive_web_app/display", -1) == 0, "PWA display fullscreen")
+	check(cfg.get_value(o, "progressive_web_app/orientation", -1) == 1, "PWA orientation landscape")
+	for key in ["icon_144x144", "icon_180x180", "icon_512x512"]:
+		var path: String = cfg.get_value(o, "progressive_web_app/" + key, "")
+		check(path != "" and FileAccess.file_exists(path), "PWA %s exists (%s)" % [key, path])
+	check(ProjectSettings.get_setting("application/config/icon", "") == "res://icons/icon_512.png", "project icon (iPhone home screen) is the game icon")
+	check(not WebShell.is_standalone(), "not standalone off the web")
+	WebShell.request_fullscreen(root)   # no-op off the web; must not error
 	return true

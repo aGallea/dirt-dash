@@ -3,6 +3,22 @@ extends RefCounted
 ## Browser-only helpers: fullscreen and "installed to home screen" detection.
 
 
+## Browsers only allow this from inside an input event: call it while handling
+## a touch. iPhone Safari has no page fullscreen (install to home screen instead).
+static func request_fullscreen(node: Node) -> void:
+	if not OS.has_feature("web") or is_ios():
+		return
+	var win := node.get_tree().root
+	if win.mode != Window.MODE_FULLSCREEN:
+		win.mode = Window.MODE_FULLSCREEN
+
+
+## Phone or tablet browser: start in the touch layout before the first tap.
+static func is_mobile() -> bool:
+	return OS.has_feature("web_android") or OS.has_feature("web_ios") \
+			or (OS.has_feature("web_macos") and DisplayServer.is_touchscreen_available())
+
+
 static func is_ios() -> bool:
 	return OS.has_feature("web_ios")
 

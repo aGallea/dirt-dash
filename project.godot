@@ -6,6 +6,7 @@ config_version=5
 config/name="Dirt Dash"
 config/description="Top-down retro dirt-track arcade racer (procedural graphics + audio)."
 run/main_scene="res://scenes/Main.tscn"
+config/icon="res://icons/icon_512.png"
 config/features=PackedStringArray("4.8")
 
 [autoload]

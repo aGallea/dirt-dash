@@ -26,6 +26,8 @@ var _menu: MainMenu
 var _results: FinishScreen
 var _dim: ColorRect
 var _touch: TouchControls
+var _rotate: RotateOverlay
+var _update_waiting: bool = false   ## A newer web build is ready; applied at the menu.
 
 
 func _ready() -> void:
@@ -51,7 +53,19 @@ func _ready() -> void:
 			show_menu())
 	_touch.mute_pressed.connect(toggle_mute)
 	_touch.touch_mode_started.connect(_on_touch_mode_started)
+	_touch.first_touch.connect(func() -> void: WebShell.request_fullscreen(self))
 	_ui.add_child(_touch)
+	# Own layer so it covers menus and results too.
+	var top := CanvasLayer.new()
+	top.layer = 50
+	add_child(top)
+	_rotate = RotateOverlay.new()
+	top.add_child(_rotate)
+	if OS.has_feature("web"):
+		# The installed web app caches the game: pick up new deploys, but never mid-race.
+		JavaScriptBridge.pwa_update_available.connect(_on_web_update)
+		if JavaScriptBridge.pwa_needs_update():
+			_on_web_update.call_deferred()
 	_menu = MainMenu.new()
 	_ui.add_child(_menu)
 	_results = FinishScreen.new()
@@ -65,7 +79,7 @@ func _ready() -> void:
 	_results.menu_requested.connect(show_menu)
 
 	var args := OS.get_cmdline_user_args()
-	if "--touch" in args:
+	if "--touch" in args or WebShell.is_mobile():
 		TouchControls.touch_mode = true
 		_on_touch_mode_started.call_deferred()
 	for a in args:
@@ -91,6 +105,9 @@ func _ready() -> void:
 
 func show_menu() -> void:
 	mode = Mode.MENU
+	if _update_waiting:
+		JavaScriptBridge.pwa_update()
+		return
 	_results.visible = false
 	_menu.visible = true
 	_dim.visible = true
@@ -161,7 +178,14 @@ func toggle_mute() -> void:
 	_menu._refresh()
 
 
+func _on_web_update() -> void:
+	_update_waiting = true
+	if mode == Mode.MENU:
+		JavaScriptBridge.pwa_update()
+
+
 func _on_touch_mode_started() -> void:
+	_rotate.refresh()
 	_hud.queue_redraw()
 	_menu.apply_touch_mode()
 	_results.apply_touch_mode()
