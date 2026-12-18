@@ -170,6 +170,15 @@ func _controls() -> bool:
 	_touch(tc2, 0, game.get_center(), false)
 	_touch(tc2, 0, game.get_center(), true)
 	check(firsts[0] == 1, "first_touch fires once even when touch mode was already on (got %d)" % firsts[0])
+	# Every tap is a chance to get back to fullscreen (if it was refused or left).
+	var taps := [0]
+	tc2.touched.connect(func() -> void: taps[0] += 1)
+	tc2.visible = false   # also from menus, where the controls are hidden
+	_touch(tc2, 0, game.get_center(), false)
+	_touch(tc2, 0, game.get_center(), true)
+	_touch(tc2, 0, game.get_center(), false)
+	_touch(tc2, 1, game.get_center(), true)
+	check(taps[0] == 2, "every tap reports touched, even with controls hidden (got %d)" % taps[0])
 	tc2.queue_free()
 
 	# Hidden (menus): touches don't drive.
