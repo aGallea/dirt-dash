@@ -41,8 +41,11 @@ func _steer_math() -> void:
 	check(TouchSteer.slide_steer(TouchSteer.SLIDE_DEAD_ZONE * 0.5) == 0.0, "slide: tiny wobble ignored")
 	check(is_equal_approx(TouchSteer.slide_steer(full), 1.0), "slide: full range = full right")
 	check(is_equal_approx(TouchSteer.slide_steer(-full * 3.0), -1.0), "slide: clamps at full left")
+	# A phone shows the 720-px-tall game about 6.5 cm tall: ~110 canvas px per cm.
+	check(full >= 270.0, "slide: full lock needs about 2.5 cm of thumb (%.0f px)" % full)
 	var half := TouchSteer.slide_steer(full * 0.5)
-	check(half > 0.2 and half < 0.5, "slide: gentle near the middle (half slide = %.2f)" % half)
+	check(half > 0.12 and half < 0.3, "slide: gentle near the middle (half slide = %.2f)" % half)
+	check(TouchSteer.slide_steer(full * 0.25) < 0.08, "slide: small corrections stay small (quarter = %.2f)" % TouchSteer.slide_steer(full * 0.25))
 	check(TouchSteer.slide_steer(full * 0.6) > half, "slide: more slide, more steer")
 	check(TouchSteer.stick_steer(Vector2(0.1, 0.1), 0.0) == 0.0, "stick dead zone")
 	check(is_equal_approx(TouchSteer.stick_steer(Vector2(1, 0), 0.0), 0.0), "stick ahead")
@@ -228,9 +231,21 @@ func _driving() -> bool:
 	Input.action_release("p1_left")
 
 	tc.steer_mode = "wheel"
+	car.in_steer = 0.0
 	tc.wheel_swept = deg_to_rad(60.0)
 	pi.update(car, null, 0.016)
-	check(is_equal_approx(car.in_steer, 0.5), "wheel 60 deg = half right (got %s)" % car.in_steer)
+	check(car.in_steer > 0.0 and car.in_steer < 0.2, "wheel steering eases in, no snap (one frame: %.2f)" % car.in_steer)
+	for i in 30:
+		pi.update(car, null, 0.016)
+	check(is_equal_approx(car.in_steer, 0.5), "wheel 60 deg settles at half right (got %s)" % car.in_steer)
+	tc.wheel_swept = TouchSteer.WHEEL_MAX
+	for i in 6:
+		pi.update(car, null, 0.016)
+	check(car.in_steer > 0.75, "but full lock arrives within 0.1 s (got %.2f)" % car.in_steer)
+	tc.wheel_swept = 0.0
+	for i in 6:
+		pi.update(car, null, 0.016)
+	check(car.in_steer < 0.05, "letting go straightens within 0.1 s (got %.2f)" % car.in_steer)
 
 	tc.steer_mode = "stick"
 	tc.wheel_swept = 0.0
