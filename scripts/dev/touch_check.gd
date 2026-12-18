@@ -8,6 +8,7 @@ var _count := 0
 
 func _initialize() -> void:
 	_steer_math()
+	_layout_math()
 	print("[touch_check] %d checks, %d failed" % [_count, _fails])
 	print("[touch_check] ", "PASS" if _fails == 0 else "FAIL")
 	quit(0 if _fails == 0 else 1)
@@ -31,3 +32,10 @@ func _steer_math() -> void:
 	check(TouchSteer.stick_steer(Vector2(1, 0), PI / 2) < -0.99, "car facing down, stick right = turn left")
 	check(TouchSteer.stick_steer(Vector2(-1, 0.01), 0.0, -1.0) < -0.99, "behind: keeps previous side (left)")
 	check(TouchSteer.stick_steer(Vector2(-1, -0.01), 0.0, 1.0) > 0.99, "behind: keeps previous side (right)")
+
+
+func _layout_math() -> void:
+	var phone := Rect2(0, 0, 1560, 720)
+	check(UIStyle.center_in(phone, Vector2(440, 500)) == Vector2(560, 110), "centre in phone-wide rect")
+	check(UIStyle.center_in(Rect2(0, 0, 1280, 720), Vector2(440, 500)) == Vector2(420, 110), "centre in 16:9 rect")
+	check(UIStyle.center_in(Rect2(-140, 0, 1560, 720), Vector2(0, 0)) == Vector2(640, 360), "centre honours rect origin")

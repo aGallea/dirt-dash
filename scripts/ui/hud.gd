@@ -25,6 +25,8 @@ func _process(_delta: float) -> void:
 func _draw() -> void:
 	if race == null or not is_instance_valid(race):
 		return
+	# The HUD is laid out for 1280x720: keep it over the centred game area.
+	draw_set_transform(UIStyle.center_in(UIStyle.visible_rect(self), UIStyle.BASE_SIZE))
 	_draw_badges()
 	_draw_clock()
 	_draw_countdown()

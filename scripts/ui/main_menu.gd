@@ -14,6 +14,7 @@ var _laps_btn: Button
 var _sound_btn: Button
 var _desc: Label
 var _play1: Button
+var _panel: PanelContainer
 
 
 func _ready() -> void:
@@ -51,10 +52,16 @@ func _ready() -> void:
 		"P1: W A S D  drive  ·  L-Shift / Space  nitro\nP2: Arrow keys  drive  ·  R-Shift / Enter  nitro\nM: mute  ·  Esc: back to menu", 13, Color("d8c3a0"))
 	box.add_child(help)
 	_refresh()
-	# Centre after layout.
+	# Centre after layout, and again whenever the window changes shape.
+	_panel = panel
+	get_viewport().size_changed.connect(_recentre)
 	await get_tree().process_frame
-	panel.position = (Vector2(1280, 720) - panel.size) * 0.5
+	_recentre()
 	grab()
+
+
+func _recentre() -> void:
+	_panel.position = UIStyle.center_in(UIStyle.visible_rect(self), _panel.size)
 
 
 func grab() -> void:

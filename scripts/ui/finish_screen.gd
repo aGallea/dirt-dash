@@ -19,6 +19,7 @@ func _ready() -> void:
 	_panel.add_theme_stylebox_override("panel", UIStyle.panel_box())
 	_panel.custom_minimum_size = Vector2(560, 0)
 	add_child(_panel)
+	get_viewport().size_changed.connect(_recentre)
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 10)
 	_panel.add_child(box)
@@ -70,8 +71,12 @@ func show_results(results: Array, track_name: String, laps: int) -> void:
 		track_name, laps, "" if laps == 1 else "s", GameConfig.format_time(winner_time), GameConfig.format_time(best), best_name]
 	visible = true
 	await get_tree().process_frame
-	_panel.position = (Vector2(1280, 720) - _panel.size) * 0.5
+	_recentre()
 	_rematch.grab_focus()
+
+
+func _recentre() -> void:
+	_panel.position = UIStyle.center_in(UIStyle.visible_rect(self), _panel.size)
 
 
 func _row(a: String, b: String, c: String, d: String, col: Color, swatch: Color) -> HBoxContainer:
