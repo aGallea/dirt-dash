@@ -66,6 +66,11 @@ jobs:
           timeout 120 ~/godot/godot --headless --path . -s res://scripts/dev/audio_check.gd | tee audio_check.log
           grep -q '\[audio_check\] PASS' audio_check.log
 
+      - name: Online messages check
+        run: |
+          ~/godot/godot --headless --path . -s res://scripts/dev/net_check.gd | tee net_check.log
+          grep -q '\[net_check\] PASS' net_check.log
+
       - name: Export web build
         run: |
           mkdir -p build/web
