@@ -451,7 +451,9 @@ func _update_audio() -> void:
 	var hiss := 0.0
 	for car in cars:
 		var spd01 := clampf(car.speed() / car.max_speed, 0.0, 1.4)
-		Sfx.set_engine(car.car_index, spd01, car.is_boosting(), car.is_human, car.in_throttle)
+		var pan := (car.global_position.x - 640.0) / 640.0
+		Sfx.set_engine(car.car_index, spd01, car.is_boosting(), car.is_human, car.in_throttle,
+				car.airborne, pan)
 		var soft := 0.4 if car.surface != TrackData.Surface.DIRT else 0.0
 		hiss += (car.slip + soft * spd01) * (1.0 if car.is_human else 0.4)
 	Sfx.set_hiss(hiss)
