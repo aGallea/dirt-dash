@@ -28,6 +28,8 @@ var _dim: ColorRect
 var _touch: TouchControls
 var _rotate: RotateOverlay
 var _update_waiting: bool = false   ## A newer web build is ready; applied at the menu.
+## Applies a waiting web update (reloads the page); swapped out by the autotest.
+var _pwa_update: Callable = JavaScriptBridge.pwa_update
 
 
 func _ready() -> void:
@@ -65,7 +67,7 @@ func _ready() -> void:
 		# The installed web app caches the game: pick up new deploys, but never mid-race.
 		JavaScriptBridge.pwa_update_available.connect(_on_web_update)
 		if JavaScriptBridge.pwa_needs_update():
-			_on_web_update.call_deferred()
+			_on_web_update()
 	_menu = MainMenu.new()
 	_ui.add_child(_menu)
 	_results = FinishScreen.new()
@@ -105,9 +107,6 @@ func _ready() -> void:
 
 func show_menu() -> void:
 	mode = Mode.MENU
-	if _update_waiting:
-		JavaScriptBridge.pwa_update()
-		return
 	_results.visible = false
 	_menu.visible = true
 	_dim.visible = true
@@ -116,6 +115,7 @@ func show_menu() -> void:
 	Sfx.silence_engines()
 	_new_race(0, laps, true)
 	_menu.grab()
+	_apply_waiting_update()
 
 
 func start_race(humans: int) -> void:
@@ -178,10 +178,18 @@ func toggle_mute() -> void:
 	_menu._refresh()
 
 
+## A newer web build is waiting. Apply it the next time the player comes back to
+## the menu, so the page never reloads mid-race or while they pick a track.
 func _on_web_update() -> void:
 	_update_waiting = true
-	if mode == Mode.MENU:
-		JavaScriptBridge.pwa_update()
+
+
+func _apply_waiting_update() -> void:
+	if not _update_waiting:
+		return
+	# Reloads the page on success; if it can't, stay on this build.
+	if _pwa_update.call() != OK:
+		_update_waiting = false
 
 
 func _on_touch_mode_started() -> void:
@@ -202,8 +210,42 @@ func _unhandled_input(event: InputEvent) -> void:
 # Self tests
 # --------------------------------------------------------------------------
 
-func _run_autotest() -> void:
+## Web update flow, with the browser call replaced by a counter.
+func _check_web_update_path() -> bool:
 	var ok := true
+	var calls := [0]
+	var result := [OK]
+	_pwa_update = func() -> Error:
+		calls[0] += 1
+		return result[0]
+	# An update found while in the menu must not reload under the player's finger.
+	show_menu()
+	_on_web_update()
+	if calls[0] != 0 or not _update_waiting:
+		print("   FAIL: update applied while browsing the menu")
+		ok = false
+	# Back from a race: the menu is fully shown, then the update is applied.
+	start_race(1)
+	show_menu()
+	if calls[0] != 1 or mode != Mode.MENU or not _menu.visible or _touch.visible or _hud.visible:
+		print("   FAIL: returning to the menu with an update waiting (calls=%d menu=%s)" % [calls[0], _menu.visible])
+		ok = false
+	# A failed update must not leave the game stuck: stay on this build.
+	_update_waiting = true
+	result[0] = FAILED
+	start_race(1)
+	show_menu()
+	if _update_waiting or not _menu.visible:
+		print("   FAIL: failed update left the game stuck")
+		ok = false
+	_pwa_update = JavaScriptBridge.pwa_update
+	_update_waiting = false
+	print("[autotest] web update path: ", "ok" if ok else "FAIL")
+	return ok
+
+
+func _run_autotest() -> void:
+	var ok := _check_web_update_path()
 	_menu.visible = false
 	for i in GameConfig.TRACKS.size():
 		track_index = i

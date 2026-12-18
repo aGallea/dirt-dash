@@ -15,7 +15,13 @@ func _ready() -> void:
 
 
 func refresh() -> void:
-	visible = should_show(UIStyle.visible_rect(self), TouchControls.touch_mode)
+	set_shown(should_show(UIStyle.visible_rect(self), TouchControls.touch_mode))
+
+
+## While shown, swallow taps so they can't press menu buttons hidden underneath.
+func set_shown(on: bool) -> void:
+	visible = on
+	mouse_filter = Control.MOUSE_FILTER_STOP if on else Control.MOUSE_FILTER_IGNORE
 	queue_redraw()
 
 

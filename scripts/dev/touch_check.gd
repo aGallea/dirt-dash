@@ -265,6 +265,13 @@ func _web_app() -> bool:
 	check(RotateOverlay.should_show(Rect2(0, 0, 720, 1280), true), "portrait phone shows rotate prompt")
 	check(not RotateOverlay.should_show(Rect2(0, 0, 1560, 720), true), "landscape phone: no prompt")
 	check(not RotateOverlay.should_show(Rect2(0, 0, 720, 1280), false), "tall desktop window without touch: no prompt")
+	var ov := RotateOverlay.new()
+	root.add_child(ov)
+	ov.set_shown(true)
+	check(ov.visible and ov.mouse_filter == Control.MOUSE_FILTER_STOP, "shown overlay blocks taps to the menu below")
+	ov.set_shown(false)
+	check(not ov.visible and ov.mouse_filter == Control.MOUSE_FILTER_IGNORE, "hidden overlay lets taps through")
+	ov.queue_free()
 	var cfg := ConfigFile.new()
 	check(cfg.load("res://export_presets.cfg") == OK, "export presets load")
 	var o := "preset.0.options"
