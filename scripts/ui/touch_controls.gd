@@ -46,7 +46,7 @@ const BUTTON_LIT := Color("d9772f")
 const RIM_COLOR := Color("f4e4c8")
 
 var _owner: Dictionary = {}     # control name -> touch index
-var _wheel_prev: float = 0.0    # last finger angle around the wheel centre
+var _slide_anchor: float = 0.0  # x the wheel slide is measured from (where the thumb landed)
 
 
 func _ready() -> void:
@@ -121,7 +121,7 @@ func _press(index: int, pos: Vector2) -> void:
 	if not _owner.has("steer") and pos.distance_to(steer.get_center()) <= steer.size.x * 0.65:
 		_owner["steer"] = index
 		steering_held = true
-		_wheel_prev = (pos - steer.get_center()).angle()
+		_slide_anchor = pos.x
 		wheel_swept = 0.0
 		_set_stick(pos, steer)
 	elif r["menu"].grow(8.0).has_point(pos):
@@ -151,12 +151,14 @@ func _drag_to(index: int, pos: Vector2) -> void:
 	if _owner.get("steer", -1) != index:
 		return
 	var steer: Rect2 = layout_rects(UIStyle.visible_rect(self))["steer"]
-	var c := steer.get_center()
-	if pos.distance_to(c) > steer.size.x * 0.08:   # angle is noise near the hub
-		var a := (pos - c).angle()
-		wheel_swept = clampf(wheel_swept + wrapf(a - _wheel_prev, -PI, PI),
-				-TouchSteer.WHEEL_MAX * 1.25, TouchSteer.WHEEL_MAX * 1.25)
-		_wheel_prev = a
+	# Wheel: sideways slide from the landing spot. Past full lock the anchor
+	# follows the thumb, so sliding back steers less straight away.
+	var dx := pos.x - _slide_anchor
+	if dx > TouchSteer.SLIDE_RANGE:
+		_slide_anchor = pos.x - TouchSteer.SLIDE_RANGE
+	elif dx < -TouchSteer.SLIDE_RANGE:
+		_slide_anchor = pos.x + TouchSteer.SLIDE_RANGE
+	wheel_swept = TouchSteer.slide_steer(pos.x - _slide_anchor) * TouchSteer.WHEEL_MAX
 	_set_stick(pos, steer)
 	queue_redraw()
 
