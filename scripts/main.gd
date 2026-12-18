@@ -55,7 +55,9 @@ func _ready() -> void:
 			show_menu())
 	_touch.mute_pressed.connect(toggle_mute)
 	_touch.touch_mode_started.connect(_on_touch_mode_started)
-	_touch.first_touch.connect(func() -> void: WebShell.request_fullscreen(self))
+	# Ask for fullscreen on every tap until we have it: the first request can be
+	# refused, and players can leave fullscreen (Android back gesture).
+	_touch.touched.connect(func() -> void: WebShell.request_fullscreen(self))
 	_ui.add_child(_touch)
 	# Own layer so it covers menus and results too.
 	var top := CanvasLayer.new()

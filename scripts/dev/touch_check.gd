@@ -35,6 +35,15 @@ func _steer_math() -> void:
 	check(is_equal_approx(TouchSteer.wheel_steer(0.0), 0.0), "wheel centre")
 	check(is_equal_approx(TouchSteer.wheel_steer(deg_to_rad(60)), 0.5), "wheel half right")
 	check(is_equal_approx(TouchSteer.wheel_steer(deg_to_rad(-300)), -1.0), "wheel clamps")
+	# Wheel by sliding the thumb sideways.
+	var full := TouchSteer.SLIDE_RANGE
+	check(TouchSteer.slide_steer(0.0) == 0.0, "slide: no slide, no steer")
+	check(TouchSteer.slide_steer(TouchSteer.SLIDE_DEAD_ZONE * 0.5) == 0.0, "slide: tiny wobble ignored")
+	check(is_equal_approx(TouchSteer.slide_steer(full), 1.0), "slide: full range = full right")
+	check(is_equal_approx(TouchSteer.slide_steer(-full * 3.0), -1.0), "slide: clamps at full left")
+	var half := TouchSteer.slide_steer(full * 0.5)
+	check(half > 0.2 and half < 0.5, "slide: gentle near the middle (half slide = %.2f)" % half)
+	check(TouchSteer.slide_steer(full * 0.6) > half, "slide: more slide, more steer")
 	check(TouchSteer.stick_steer(Vector2(0.1, 0.1), 0.0) == 0.0, "stick dead zone")
 	check(is_equal_approx(TouchSteer.stick_steer(Vector2(1, 0), 0.0), 0.0), "stick ahead")
 	check(TouchSteer.stick_steer(Vector2(0, 1), 0.0) > 0.99, "stick screen-down from heading right = turn right")
@@ -119,18 +128,27 @@ func _controls() -> bool:
 	check(tc.throttle == 0.0, "focus out releases gas")
 	_touch(tc, 1, gas.get_center(), false)
 
-	# Wheel: a quarter turn clockwise from the top.
+	# Wheel: slide the thumb sideways from wherever it lands.
 	tc.steer_mode = "wheel"
 	var steer: Rect2 = r["steer"]
 	var c := steer.get_center()
-	var rad := steer.size.x * 0.4
-	_touch(tc, 4, c + Vector2(0, -rad), true)
-	for i in range(1, 7):
-		var a := -PI / 2.0 + (PI / 2.0) * i / 6.0
-		_drag(tc, 4, c + Vector2(cos(a), sin(a)) * rad)
-	check(absf(tc.wheel_swept - PI / 2.0) < 0.01, "wheel quarter turn clockwise = PI/2 (got %.3f)" % tc.wheel_swept)
-	check(tc.steering_held, "wheel held")
-	_touch(tc, 4, c + Vector2(rad, 0), false)
+	var full := TouchSteer.SLIDE_RANGE
+	var start := c + Vector2(-20, 30)   # off-centre: the landing spot is "straight"
+	_touch(tc, 4, start, true)
+	check(tc.wheel_swept == 0.0 and tc.steering_held, "wheel held, straight where the thumb lands")
+	_drag(tc, 4, start + Vector2(full, 0))
+	check(is_equal_approx(TouchSteer.wheel_steer(tc.wheel_swept), 1.0), "slide right full range = full right (got %.2f)" % TouchSteer.wheel_steer(tc.wheel_swept))
+	_drag(tc, 4, start + Vector2(0, 80))
+	check(absf(tc.wheel_swept) < 0.001, "sliding up/down doesn't steer")
+	_drag(tc, 4, start + Vector2(-full * 0.5, 0))
+	var left_half := TouchSteer.wheel_steer(tc.wheel_swept)
+	check(is_equal_approx(left_half, -TouchSteer.slide_steer(full * 0.5)), "half slide left = gentle left (got %.2f)" % left_half)
+	# Past full lock, coming back answers at once (no dead travel).
+	_drag(tc, 4, start + Vector2(full * 2.0, 0))
+	_drag(tc, 4, start + Vector2(full * 1.5, 0))
+	var back := TouchSteer.wheel_steer(tc.wheel_swept)
+	check(back < 0.99 and is_equal_approx(back, TouchSteer.slide_steer(full * 0.5)), "coming back from past full lock steers less at once (got %.2f)" % back)
+	_touch(tc, 4, start, false)
 	check(tc.wheel_swept == 0.0 and not tc.steering_held, "wheel springs back on release")
 
 	# Stick: push to the right edge.
@@ -152,6 +170,15 @@ func _controls() -> bool:
 	_touch(tc2, 0, game.get_center(), false)
 	_touch(tc2, 0, game.get_center(), true)
 	check(firsts[0] == 1, "first_touch fires once even when touch mode was already on (got %d)" % firsts[0])
+	# Every tap is a chance to get back to fullscreen (if it was refused or left).
+	var taps := [0]
+	tc2.touched.connect(func() -> void: taps[0] += 1)
+	tc2.visible = false   # also from menus, where the controls are hidden
+	_touch(tc2, 0, game.get_center(), false)
+	_touch(tc2, 0, game.get_center(), true)
+	_touch(tc2, 0, game.get_center(), false)
+	_touch(tc2, 1, game.get_center(), true)
+	check(taps[0] == 2, "every tap reports touched, even with controls hidden (got %d)" % taps[0])
 	tc2.queue_free()
 
 	# Hidden (menus): touches don't drive.
