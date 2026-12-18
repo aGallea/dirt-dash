@@ -24,10 +24,14 @@ var _hud: RaceHUD
 var _menu: MainMenu
 var _results: FinishScreen
 var _dim: ColorRect
+var _touch: TouchControls
 
 
 func _ready() -> void:
 	InputSetup.setup()
+	GameSettings.load_from()
+	if GameSettings.muted:
+		Sfx.set_muted(true)
 	_ui = CanvasLayer.new()
 	_ui.layer = 10
 	add_child(_ui)
@@ -38,6 +42,15 @@ func _ready() -> void:
 	_dim.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_ui.add_child(_dim)
+	_touch = TouchControls.new()
+	_touch.visible = false
+	_touch.muted = Sfx.muted
+	_touch.menu_pressed.connect(func() -> void:
+		if mode != Mode.MENU:
+			show_menu())
+	_touch.mute_pressed.connect(toggle_mute)
+	_touch.touch_mode_started.connect(_on_touch_mode_started)
+	_ui.add_child(_touch)
 	_menu = MainMenu.new()
 	_ui.add_child(_menu)
 	_results = FinishScreen.new()
@@ -46,6 +59,7 @@ func _ready() -> void:
 
 	_menu.play_requested.connect(start_race)
 	_menu.track_changed.connect(_on_track_changed)
+	_menu.sound_toggled.connect(toggle_mute)
 	_results.rematch_requested.connect(func() -> void: start_race(last_humans))
 	_results.menu_requested.connect(show_menu)
 
@@ -77,6 +91,7 @@ func show_menu() -> void:
 	_menu.visible = true
 	_dim.visible = true
 	_hud.visible = false
+	_touch.visible = false
 	Sfx.silence_engines()
 	_new_race(0, laps, true)
 	_menu.grab()
@@ -91,6 +106,8 @@ func start_race(humans: int) -> void:
 	_results.visible = false
 	_dim.visible = false
 	_hud.visible = true
+	_touch.steer_mode = GameSettings.controls
+	_touch.visible = true
 	get_viewport().gui_release_focus()
 	_new_race(humans, laps, false)
 	_hud.bind(race)
@@ -103,7 +120,7 @@ func _new_race(humans: int, lap_count: int, attract: bool) -> void:
 	race = RaceScene.instantiate()
 	add_child(race)
 	move_child(race, 0)
-	race.setup(GameConfig.TRACKS[track_index], humans, lap_count, attract)
+	race.setup(GameConfig.TRACKS[track_index], humans, lap_count, attract, null if attract else _touch)
 	if demo_humans:
 		for car in race.cars:
 			if car.is_human:
@@ -118,6 +135,7 @@ func _on_race_finished(results: Array, which: Race) -> void:
 		_new_race(0, laps, true)  # loop the demo
 		return
 	mode = Mode.RESULTS
+	_touch.visible = false
 	Sfx.silence_engines()
 	_hud.visible = true
 	_dim.visible = true
@@ -130,10 +148,22 @@ func _on_track_changed(i: int) -> void:
 		_new_race(0, laps, true)
 
 
+## Mute/unmute from any control (M key, menu row, touch button) and remember it.
+func toggle_mute() -> void:
+	Sfx.toggle_mute()
+	GameSettings.muted = Sfx.muted
+	GameSettings.save_to()
+	_touch.muted = Sfx.muted
+	_menu._refresh()
+
+
+func _on_touch_mode_started() -> void:
+	_hud.queue_redraw()
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("toggle_mute"):
-		Sfx.toggle_mute()
-		_menu._refresh()
+		toggle_mute()
 	elif event.is_action_pressed("back_to_menu") and mode != Mode.MENU:
 		show_menu()
 

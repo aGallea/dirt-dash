@@ -15,6 +15,8 @@ func _run() -> void:
 	_layout_math()
 	# A runtime error aborts a section silently, so each one must report back.
 	check(await _controls() == true, "controls section ran to the end")
+	check(_settings() == true, "settings section ran to the end")
+	check(await _driving() == true, "driving section ran to the end")
 	print("[touch_check] %d checks, %d failed" % [_count, _fails])
 	print("[touch_check] ", "PASS" if _fails == 0 else "FAIL")
 	quit(0 if _fails == 0 else 1)
@@ -142,5 +144,72 @@ func _controls() -> bool:
 	_touch(tc, 6, gas.get_center(), true)
 	check(tc.throttle == 0.0, "hidden controls ignore touches")
 	_touch(tc, 6, gas.get_center(), false)
+	tc.queue_free()
+	return true
+
+
+func _settings() -> bool:
+	var path := "user://touch_check_settings.cfg"
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	GameSettings.controls = "wheel"
+	GameSettings.muted = false
+	GameSettings.load_from(path)
+	check(GameSettings.controls == "wheel" and not GameSettings.muted, "missing settings file keeps defaults")
+	GameSettings.controls = "stick"
+	GameSettings.muted = true
+	GameSettings.save_to(path)
+	GameSettings.controls = "wheel"
+	GameSettings.muted = false
+	GameSettings.load_from(path)
+	check(GameSettings.controls == "stick" and GameSettings.muted, "settings round-trip")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	GameSettings.controls = "wheel"
+	GameSettings.muted = false
+	return true
+
+
+func _driving() -> bool:
+	InputSetup.setup()
+	var tc := TouchControls.new()
+	root.add_child(tc)
+	await process_frame
+	var r: Dictionary = tc.layout_rects(UIStyle.visible_rect(tc))
+	var car := Car.new()
+	var pi := PlayerInput.new(1, tc)
+
+	# Touchscreen laptop: touch GAS + keyboard steering in the same race.
+	_touch(tc, 1, (r["gas"] as Rect2).get_center(), true)
+	Input.action_press("p1_left")
+	pi.update(car, null, 0.016)
+	check(car.in_throttle == 1.0, "touch gas drives (got %s)" % car.in_throttle)
+	check(car.in_steer == -1.0, "keyboard steering still works with touch (got %s)" % car.in_steer)
+	Input.action_release("p1_left")
+
+	tc.steer_mode = "wheel"
+	tc.wheel_swept = deg_to_rad(60.0)
+	pi.update(car, null, 0.016)
+	check(is_equal_approx(car.in_steer, 0.5), "wheel 60 deg = half right (got %s)" % car.in_steer)
+
+	tc.steer_mode = "stick"
+	tc.wheel_swept = 0.0
+	tc.stick = Vector2(0, 1)
+	car.rotation = 0.0
+	pi.update(car, null, 0.016)
+	check(car.in_steer > 0.99, "stick down while heading right = turn right (got %s)" % car.in_steer)
+
+	_touch(tc, 3, (r["nitro"] as Rect2).get_center(), true)
+	pi.update(car, null, 0.016)
+	check(car.in_nitro, "touch nitro")
+	tc.release_all()
+	pi.update(car, null, 0.016)
+	check(car.in_throttle == 0.0 and not car.in_nitro and car.in_steer == 0.0, "all released")
+
+	# Player 2 never reads touch.
+	var p2 := PlayerInput.new(2)
+	var car2 := Car.new()
+	p2.update(car2, null, 0.016)
+	check(car2.in_throttle == 0.0, "P2 unaffected")
+	car.free()
+	car2.free()
 	tc.queue_free()
 	return true

@@ -4,6 +4,7 @@ extends Control
 
 signal play_requested(humans: int)
 signal track_changed(index: int)
+signal sound_toggled
 
 var track_index: int = 0
 var laps: int = GameConfig.DEFAULT_LAPS
@@ -91,8 +92,7 @@ func _cycle_laps() -> void:
 
 
 func _toggle_sound() -> void:
-	Sfx.toggle_mute()
-	_refresh()
+	sound_toggled.emit()
 
 
 func _refresh() -> void:

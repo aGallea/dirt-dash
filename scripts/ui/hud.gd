@@ -30,7 +30,8 @@ func _draw() -> void:
 	_draw_badges()
 	_draw_clock()
 	_draw_countdown()
-	_draw_string_outlined("M: mute   Esc: menu", Vector2(10, 712), 12, Color(1, 1, 1, 0.55), HORIZONTAL_ALIGNMENT_LEFT)
+	if not TouchControls.touch_mode:
+		_draw_string_outlined("M: mute   Esc: menu", Vector2(10, 712), 12, Color(1, 1, 1, 0.55), HORIZONTAL_ALIGNMENT_LEFT)
 
 
 func _draw_badges() -> void:
