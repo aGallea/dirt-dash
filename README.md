@@ -7,11 +7,29 @@ A single-screen, top-down retro dirt-track racer for **Godot 4.x**, written in G
 top-down arcade off-road racers like *GeneRally* and *Super Off Road*. It uses no image or audio
 files: the track, cars, particles and every sound are generated in code.
 
-![Gameplay: 3-2-1-GO start and the pack drifting through the first corners of Red Canyon](docs/gameplay.gif)
+Tracks have **height**: hills and jump ramps launch the cars into the air. They also have
+**bridges** that cross over the road below, **tunnels** through mountains, and **ice**.
 
-| Menu | Switchback Ridge | Results |
+![Gameplay on Overpass Eight: the pack climbs onto the bridge, then hits the jumps](docs/gameplay.gif)
+
+| Red Canyon | Switchback Ridge |
+|---|---|
+| ![Red Canyon](docs/race_red_canyon.png) | ![Switchback Ridge](docs/race_switchback.png) |
+| **Overpass Eight** | **Frostbite Pass** |
+| ![Overpass Eight](docs/race_overpass_eight.png) | ![Frostbite Pass](docs/race_frostbite_pass.png) |
+
+| Menu | Results |
+|---|---|
+| ![menu](docs/menu.png) | ![results](docs/results.png) |
+
+### Tracks
+
+| Track | Theme | Features |
 |---|---|---|
-| ![menu](docs/menu.png) | ![Switchback Ridge](docs/race_switchback.png) | ![results](docs/results.png) |
+| **Red Canyon** | dirt | Fast sweepers, a canyon dip with a mud bog, two hills and a jump |
+| **Switchback Ridge** | dirt | Three stacked hairpins, a jump on the start straight, hills |
+| **Overpass Eight** | dirt | Figure-8: over a wooden bridge, then under it. Two jumps and rolling hills |
+| **Frostbite Pass** | snow | Packed snow, glare-ice corners, a tunnel through the mountain, a kicker jump |
 
 ## Play in your browser
 
@@ -104,6 +122,10 @@ Inspector, grouped by section (the defaults are in `scripts/car.gd`):
 | `mud_drag_multiplier` | 3.2 | Drag in mud. Sand uses 60% of the extra drag |
 | `offtrack_drag_multiplier` | 2.2 | Drag on the rough verge between the dirt and the barrier |
 | `wall_restitution` / `wall_friction` | 0.55 / 0.82 | How bouncy the barriers are, and how much speed you keep along them |
+| `gravity` | 520 | Pull while airborne. Lower = longer, floatier jumps |
+| `slope_pull` | 260 | How much hills slow you going up and speed you up going down |
+| `air_steer` | 0.35 | Share of steering you keep in the air |
+| `launch_tolerance` | 14 | Higher = cars stay glued to small bumps instead of hopping |
 
 Recipes:
 
@@ -111,7 +133,8 @@ Recipes:
 * **Grippy kart feel:** `grip_factor` 14, `drift_threshold` 80.
 
 The AI reads `max_speed` from each car, so its pace follows your changes. Each car's surface
-grip and speed multipliers are in `SURF_GRIP` and `SURF_TOP` at the top of `car.gd`. On the race
+grip and speed multipliers are in `SURF_GRIP` and `SURF_TOP` at the top of `car.gd`. Ice grips at
+0.2 and packed snow at 0.78, against 1.0 for dirt. On the race
 manager (`scenes/Race.tscn`) you can set `total_laps` and `hard_hit_speed`, the impact speed that
 triggers hitstop and camera shake.
 
@@ -122,6 +145,18 @@ brakes and drag act on the forward part. The lateral part decays exponentially a
 `grip_factor`, or at `drift_factor` once it goes past `drift_threshold`, with hysteresis. Steering
 rotates the car body but not the velocity, so a hard turn at speed creates sideways velocity
 that bleeds off slowly. That's the drift.
+
+**Height (pseudo-3D).** Each track stores a ground height for every point along its centerline.
+A grounded car follows that height. When the ground drops away faster than gravity could pull the
+car down, for example at a ramp lip or a hill crest taken fast, the car launches. In the air it
+keeps its momentum, has little steering and no grip, and lands with dust, a thud and screen
+shake. Higher cars are drawn bigger, with their shadow further away.
+
+**Bridges and tunnels.** A car always reads the height of the part of the track it's on, by
+searching along the centerline near its last position. That's how a bridge deck can cross the
+road below it. The deck and tunnel roofs are a separate overlay layer: cars on a deck are drawn
+above it, and cars underneath are drawn below it. Cars hidden in a tunnel or under a bridge show
+as a ring in their colour. Cars at different heights don't collide.
 
 ## Project layout
 
@@ -138,13 +173,14 @@ scripts/ main.gd         menu (with an attract-mode race behind it) -> race -> r
          player_input.gd keyboard -> car inputs
          input_setup.gd  InputMap for both players (left/right Shift are told apart)
          track_data.gd   loads tracks/*.json, Catmull-Rom spline, projection/surface/lap queries
-         track_renderer.gd  static procedural track art (gravel speckle, curbs, barriers, mud, sand)
+         track_renderer.gd  static procedural track art in two layers: ground (surface, hill shading,
+                         ramps, mud/sand/ice, curbs, barriers) and overlay (bridge decks, tunnel roofs)
          skid_layer.gd   persistent skid marks in a SubViewport that is never cleared
          audio_synth.gd  AudioStreamGenerator synth: engines, gravel hiss, beeps, chime, thud, whoosh
          game_config.gd  track list, car colours, lap options
          ui/             hud.gd, main_menu.gd, finish_screen.gd, ui_style.gd
          dev/track_check.gd  geometry validator
-tracks/  red_canyon.json, switchback_ridge.json
+tracks/  red_canyon.json, switchback_ridge.json, overpass_eight.json, frostbite_pass.json
 ```
 
 ## Adding a track
@@ -154,10 +190,31 @@ Copy a JSON file in `tracks/` and add its path to `GameConfig.TRACKS`. The field
 * `points`: closed-loop control points in screen pixels, listed in driving order. Point 0 is the
   start/finish line, so put it on a straight.
 * `half_width` and `verge_width`.
-* `patches`: mud and sand circles.
+* `theme`: `"dirt"` or `"snow"` (the palette), and `surface`: `"dirt"` or `"snow"` (grip of the
+  driving line).
+* `patches`: circles of `"mud"`, `"sand"` or `"ice"`.
+* `elevation`: a list of features. Each is anchored to a control point index (`at`, or
+  `from`/`to`), with an optional `offset` / `offset_to` in pixels along the track:
+
+```json
+"elevation": [
+  {"type": "hill",   "at": 3, "len": 200, "h": 26},
+  {"type": "ramp",   "at": 9, "len": 80,  "h": 30},
+  {"type": "bridge", "from": 6, "offset": -70, "to": 6, "offset_to": 70, "h": 44, "ramp": 100},
+  {"type": "tunnel", "from": 6, "offset": 20, "to": 9, "offset_to": -10}
+]
+```
+
+* `hill`: a smooth bump `len` px long and `h` px high.
+* `ramp`: a straight kicker `len` px long rising to a lip of height `h` at the anchor. It's what
+  launches cars.
+* `bridge`: raises the road to `h` between the two anchors, with `ramp`-length approaches. It
+  may cross over another part of the loop, and the barriers narrow onto the deck.
+* `tunnel`: covers the road between the anchors with a mountain.
 
 Then run `scripts/dev/track_check.gd`. It checks that no corner is tighter than the barrier
-offset and that separate parts of the loop aren't too close together. Checkpoints (8 sectors)
+offset and that separate parts of the loop aren't too close together. Bridges are allowed to
+cross the road below them. Checkpoints (8 sectors)
 and grid slots are generated automatically. A lap only counts once a car has passed every
 sector in order.
 

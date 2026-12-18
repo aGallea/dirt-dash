@@ -45,7 +45,7 @@ func update(car: Car, race: Node, dt: float) -> void:
 	var rgt := car.right()
 	var blocked := false
 	for other in race.cars:
-		if other == car:
+		if other == car or absf(other.z - car.z) > 16.0:
 			continue
 		var rel: Vector2 = other.global_position - car.global_position
 		var along := rel.dot(fwd)
@@ -66,10 +66,14 @@ func update(car: Car, race: Node, dt: float) -> void:
 	var steer := clampf(ang * 2.6, -1.0, 1.0)
 
 	# --- Speed control from upcoming curvature ------------------------------------------
-	var brake_look := 60.0 + spd * 0.75
+	# Slippery tracks: look further ahead and take corners slower.
+	var grip := track.grip_hint
+	var brake_look := (60.0 + spd * 0.75) / grip
 	var turn := track.max_turn_ahead(s, brake_look)
 	var pace := car.max_speed * skill * (0.75 if cruise else 1.0)
-	var target_speed := lerpf(pace, pace * 0.42, clampf((turn - 0.25) / 1.6, 0.0, 1.0))
+	var target_speed := lerpf(pace, pace * 0.42 * grip, clampf((turn - 0.25) / (1.6 * grip), 0.0, 1.0))
+	if car.surface == TrackData.Surface.ICE:
+		target_speed *= 0.9
 	target_speed *= 1.0 + (aggression - 0.5) * 0.08
 	var throttle := 1.0
 	if spd > target_speed + 28.0:
@@ -82,7 +86,7 @@ func update(car: Car, race: Node, dt: float) -> void:
 		throttle = minf(throttle, 0.3)
 
 	# --- Stuck recovery: back out with opposite lock ----------------------------------------
-	if race.is_racing() and not cruise:
+	if race.is_racing() and not cruise and not car.airborne:
 		if spd < 18.0:
 			_stuck_time += dt
 		else:

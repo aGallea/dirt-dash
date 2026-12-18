@@ -24,7 +24,10 @@ var human_count: int = 0
 var finish_order: Array[Car] = []
 
 var _renderer: TrackRenderer
+var _overlay: TrackRenderer        ## Bridge decks + tunnel roofs, drawn above ground-level cars.
 var _skids: SkidLayer
+var _skids_high: SkidLayer         ## Marks laid on bridge decks.
+var _markers: Node2D               ## Shows cars hidden in tunnels / under bridges.
 var _car_layer: Node2D
 var _fx_layer: Node2D
 var _camera: Camera2D
@@ -40,13 +43,17 @@ func setup(track_path: String, humans: int, laps: int, attract: bool = false) ->
 	human_count = humans
 	attract_mode = attract
 
+	# Draw order (z_index): ground track -10, ground marks -5, ground cars 0,
+	# FX 1, bridge decks / tunnel roofs 5, deck marks 6, deck cars 10, markers 20.
 	_renderer = TrackRenderer.new()
 	_renderer.name = "TrackRenderer"
+	_renderer.z_index = -10
 	add_child(_renderer)
-	_renderer.setup(track)
+	_renderer.setup(track, TrackRenderer.Layer.GROUND)
 
 	_skids = SkidLayer.new()
 	_skids.name = "SkidLayer"
+	_skids.z_index = -5
 	add_child(_skids)
 	_skids.setup(Vector2i(1280, 720))
 
@@ -55,7 +62,26 @@ func setup(track_path: String, humans: int, laps: int, attract: bool = false) ->
 	add_child(_car_layer)
 	_fx_layer = Node2D.new()
 	_fx_layer.name = "FX"
+	_fx_layer.z_index = 1
 	add_child(_fx_layer)
+
+	_overlay = TrackRenderer.new()
+	_overlay.name = "TrackOverlay"
+	_overlay.z_index = 5
+	add_child(_overlay)
+	_overlay.setup(track, TrackRenderer.Layer.OVERLAY)
+
+	_skids_high = SkidLayer.new()
+	_skids_high.name = "DeckSkidLayer"
+	_skids_high.z_index = 6
+	add_child(_skids_high)
+	_skids_high.setup(Vector2i(1280, 720))
+
+	_markers = Node2D.new()
+	_markers.name = "HiddenCarMarkers"
+	_markers.z_index = 20
+	_markers.draw.connect(_draw_markers)
+	add_child(_markers)
 
 	_camera = Camera2D.new()
 	_camera.position = Vector2(640, 360)
@@ -82,6 +108,10 @@ func setup(track_path: String, humans: int, laps: int, attract: bool = false) ->
 		car.track_s = proj["s"]
 		car.track_index = proj["index"]
 		car.boosted.connect(_on_car_boosted)
+		car.landed.connect(_on_car_landed)
+		car.snow_theme = track.theme == "snow"
+		car.z = track.height_at(car.track_s)
+		car.ground_h = car.z
 		cars.append(car)
 	_update_standings()
 
@@ -134,6 +164,8 @@ func _simulate(dt: float) -> void:
 			car.driver.update(car, self, dt)
 		var proj := track.project(car.global_position, car.track_index)
 		var surf := track.surface_at(car.global_position, proj["lateral"])
+		var s: float = proj["s"]
+		car.ground_slope = track.slope_at(s) * car.forward().dot(track.tangent_at(s))
 		car.physics_step(dt, surf)
 		_collide_walls(car)
 	_collide_cars()
@@ -142,14 +174,20 @@ func _simulate(dt: float) -> void:
 		car.track_s = proj["s"]
 		car.track_lateral = proj["lateral"]
 		car.track_index = proj["index"]
+		var section := track.section_at(car.track_s)
+		car.on_deck = section == TrackData.Section.DECK
+		car.in_tunnel = section == TrackData.Section.TUNNEL
+		car.vertical_step(dt, track.height_at(car.track_s))
+		car.z_index = 10 if car.on_deck else 0
 		_update_checkpoints(car)
-		car.update_fx(_skids)
+		car.update_fx(_skids_high if car.on_deck else _skids)
+	_markers.queue_redraw()
 
 
 func _collide_walls(car: Car) -> void:
 	var proj := track.project(car.global_position, car.track_index)
 	var lat: float = proj["lateral"]
-	var limit := track.wall_distance() - Car.RADIUS
+	var limit := track.wall_distance_at(float(proj["s"])) - Car.RADIUS
 	if absf(lat) <= limit:
 		return
 	var closest: Vector2 = proj["closest"]
@@ -177,6 +215,8 @@ func _collide_cars() -> void:
 		for j in range(i + 1, cars.size()):
 			var a: Car = cars[i]
 			var b: Car = cars[j]
+			if absf(a.z - b.z) > 16.0:
+				continue  # one is on the bridge, the other underneath (or mid-jump)
 			var d := b.global_position - a.global_position
 			var dist := d.length()
 			if dist >= min_d or dist < 0.001:
@@ -349,6 +389,50 @@ func _spawn_burst(pos: Vector2, col: Color, amount: int, spd: float, life: float
 	p.emitting = true
 	_fx_layer.add_child(p)
 	get_tree().create_timer(life + 0.3, false).timeout.connect(p.queue_free)
+
+
+func _on_car_landed(car: Car, impact: float) -> void:
+	if impact < 60.0:
+		return
+	var col := Color(0.95, 0.97, 1.0) if track.theme == "snow" else Color(0.75, 0.55, 0.35)
+	_spawn_burst(car.global_position, col, int(clampf(impact / 12.0, 8.0, 28.0)), 60.0 + impact * 0.35, 0.6)
+	if attract_mode:
+		return
+	Sfx.thud(clampf(impact / 320.0, 0.25, 1.0))
+	if car.is_human and impact > 140.0:
+		add_shake(clampf(impact / 70.0, 2.0, 5.0))
+
+
+## Cars inside a tunnel (or under a bridge deck) are hidden by the overlay;
+## draw a small ring in their colour so players never lose their car.
+func _draw_markers() -> void:
+	for car in cars:
+		var hidden := car.in_tunnel
+		if not hidden and not car.on_deck:
+			hidden = _under_deck(car)
+		if not hidden:
+			continue
+		var a := 0.9 if car.is_human else 0.45
+		var p := car.global_position
+		_markers.draw_arc(p, 9.0, 0.0, TAU, 20, Color(0, 0, 0, a * 0.6), 4.0)
+		_markers.draw_arc(p, 9.0, 0.0, TAU, 20, Color(car.body_color, a), 2.0)
+		_markers.draw_line(p + car.forward() * 6.0, p + car.forward() * 13.0, Color(car.body_color, a), 2.0)
+
+
+func _under_deck(car: Car) -> bool:
+	for b in track.bridges:
+		var s0: float = b["s0"]
+		var s1: float = b["s1"]
+		if car.z >= float(b["h"]) * 0.5:
+			continue  # on the bridge itself (or its ramps), not underneath
+		var span := fposmod(s1 - s0, track.length)
+		# Find the deck point nearest the car and test if the car is beneath it.
+		var steps := int(span / 12.0) + 1
+		for k in steps + 1:
+			var probe := s0 + span * float(k) / steps
+			if car.global_position.distance_squared_to(track.point_at(probe)) < pow(track.half_width + 4.0, 2):
+				return true
+	return false
 
 
 func _on_car_boosted(car: Car) -> void:

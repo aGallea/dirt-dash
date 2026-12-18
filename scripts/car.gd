@@ -10,6 +10,7 @@ extends Node2D
 ## breaks loose, which is what makes it slide around dirt corners.
 
 signal boosted(car: Car)
+signal landed(car: Car, impact: float)
 
 # --- Tunables (edit in the Inspector on scenes/Car.tscn, or here) ----------
 @export_group("Engine")
@@ -39,16 +40,24 @@ signal boosted(car: Car)
 @export var wall_restitution: float = 0.55         ## Barrier bounciness (0 = dead, 1 = elastic).
 @export var wall_friction: float = 0.82            ## Speed kept along the barrier on impact.
 
+@export_group("Hills & Jumps")
+@export var gravity: float = 520.0                 ## Downward pull (px/s²) while airborne.
+@export var slope_pull: float = 260.0              ## Speed lost going uphill / gained downhill (px/s² per unit slope).
+@export var air_steer: float = 0.35                ## Fraction of yaw control kept in the air.
+@export var launch_tolerance: float = 14.0         ## Higher = cars stick to small bumps instead of hopping.
+
 const RADIUS := 10.0
 const LENGTH := 24.0
 const WIDTH := 13.0
 
-# Surface table: [grip mult, drag mult (resolved at runtime), top speed mult]
-const SURF_GRIP := {0: 1.0, 1: 0.55, 2: 0.7, 3: 0.8}
-const SURF_TOP := {0: 1.0, 1: 0.58, 2: 0.74, 3: 0.68}
+# Surface tables, indexed by TrackData.Surface:
+#               DIRT  MUD   SAND  OFFTRACK ICE   SNOW
+const SURF_GRIP := {0: 1.0, 1: 0.55, 2: 0.7, 3: 0.8, 4: 0.2, 5: 0.78}
+const SURF_TOP := {0: 1.0, 1: 0.58, 2: 0.74, 3: 0.68, 4: 0.93, 5: 0.96}
 
 # --- Identity ---------------------------------------------------------------
 var car_index: int = 0
+var snow_theme: bool = false
 var body_color: Color = Color.RED
 var is_human: bool = false
 var player_num: int = 0          ## 1 or 2 for humans, 0 for CPU.
@@ -71,6 +80,17 @@ var _nitro_was_held: bool = false
 var steer_visual: float = 0.0
 var wheel_phase: float = 0.0
 var controls_locked: bool = true
+
+# --- Height (pseudo-3D) ----------------------------------------------------------
+var z: float = 0.0               ## Height of the car above the base ground plane.
+var vz: float = 0.0              ## Vertical speed (px/s, + = up).
+var ground_h: float = 0.0        ## Ground height under the car (set by race).
+var ground_slope: float = 0.0    ## Slope along the car's heading (set by race).
+var airborne: bool = false
+var air_time: float = 0.0
+var jumps: int = 0               ## Launches this race (stats / self-test).
+var on_deck: bool = false        ## Driving on a bridge deck (drawn above the road below).
+var in_tunnel: bool = false
 
 # --- Race bookkeeping (managed by race.gd) ------------------------------------
 var track_s: float = 0.0
@@ -201,6 +221,16 @@ func physics_step(dt: float, surf: int) -> void:
 	var fwd_speed := velocity.dot(fwd_dir)
 	var lat_speed := velocity.dot(right_dir)
 
+	if airborne:
+		# Ballistic: keep momentum, only a little yaw control, no grip or throttle.
+		rotation += (steer * steer_speed * air_steer * clampf(absf(fwd_speed) / 85.0, 0.0, 1.0) + spin) * dt
+		spin *= pow(0.3, dt)
+		position += velocity * dt
+		steer_visual = lerpf(steer_visual, steer * 0.55, 1.0 - exp(-14.0 * dt))
+		wheel_phase = fposmod(wheel_phase + fwd_speed * dt * 0.4, 4.0)
+		slip = 0.0
+		return
+
 	var boost := nitro_boost_multiplier if is_boosting() else 1.0
 	var top: float = max_speed * float(SURF_TOP[surf]) * boost
 	var drag_mult := 1.0
@@ -208,6 +238,7 @@ func physics_step(dt: float, surf: int) -> void:
 		TrackData.Surface.MUD: drag_mult = mud_drag_multiplier
 		TrackData.Surface.SAND: drag_mult = 1.0 + (mud_drag_multiplier - 1.0) * 0.6
 		TrackData.Surface.OFFTRACK: drag_mult = offtrack_drag_multiplier
+		TrackData.Surface.ICE: drag_mult = 0.5
 
 	# --- Longitudinal ---------------------------------------------------------
 	if throttle > 0.0:
@@ -224,6 +255,7 @@ func physics_step(dt: float, surf: int) -> void:
 	if is_boosting() and fwd_speed < top:
 		fwd_speed = minf(fwd_speed + acceleration * 0.6 * dt, top)  # boost pushes even off-throttle
 	fwd_speed -= fwd_speed * rolling_drag * drag_mult * dt
+	fwd_speed -= ground_slope * slope_pull * dt   # hills: slower up, faster down
 	if fwd_speed > top:  # e.g. boost ended or drove into mud: bleed down quickly
 		fwd_speed = move_toward(fwd_speed, top, 380.0 * dt)
 
@@ -265,14 +297,62 @@ func physics_step(dt: float, surf: int) -> void:
 	wheel_phase = fposmod(wheel_phase + fwd_speed * dt * 0.25, 4.0)
 
 
+## Vertical motion against the ground height under the car. Grounded cars
+## follow the ground; when the ground falls away faster than gravity could
+## pull the car down (a crest or a ramp lip at speed) the car launches.
+func vertical_step(dt: float, ground: float) -> void:
+	ground_h = ground
+	if airborne:
+		air_time += dt
+		vz -= gravity * dt
+		z += vz * dt
+		if z <= ground:
+			var impact := -vz
+			z = ground
+			vz = 0.0
+			airborne = false
+			if air_time > 0.12:
+				landed.emit(self, impact)
+				# Hard landings scrub speed, and a crooked landing kicks the tail out.
+				velocity *= clampf(1.0 - impact / 2200.0, 0.8, 1.0)
+		return
+	var follow_vz := (ground - z) / dt
+	if vz > 25.0 and follow_vz < vz - gravity * dt - launch_tolerance:
+		airborne = true
+		air_time = 0.0
+		jumps += 1
+		vz -= gravity * dt
+		z += vz * dt
+		if z < ground:
+			z = ground
+		return
+	z = ground
+	vz = follow_vz
+
+
+## Height above the ground under the car (for shadow + scale).
+func air_height() -> float:
+	return maxf(0.0, z - ground_h)
+
+
 ## Called by race after collisions: updates particles and lays persistent marks.
 func update_fx(skids: SkidLayer) -> void:
 	var spd := speed()
-	var soft := surface == TrackData.Surface.MUD or surface == TrackData.Surface.SAND
-	_dust_light.emitting = spd > 40.0 and not soft
+	# Pseudo-3D: higher cars are drawn bigger (closer to the camera).
+	scale = Vector2.ONE * (1.0 + z / 160.0)
+	if airborne:
+		_dust_light.emitting = false
+		_dust_heavy.emitting = false
+		_flame.emitting = is_boosting()
+		_has_marks = false   # don't join marks across a jump
+		return
+	var soft := surface == TrackData.Surface.MUD or surface == TrackData.Surface.SAND or surface == TrackData.Surface.SNOW
+	_dust_light.emitting = spd > 40.0 and not soft and surface != TrackData.Surface.ICE
 	_dust_heavy.emitting = (spd > 30.0 and (drifting or soft or surface == TrackData.Surface.OFFTRACK)) or (is_boosting() and spd > 20.0)
 	_dust_heavy.initial_velocity_max = 70.0 + slip * 90.0 + (60.0 if is_boosting() else 0.0)
-	if soft:
+	if surface == TrackData.Surface.SNOW or surface == TrackData.Surface.ICE or (surface == TrackData.Surface.OFFTRACK and snow_theme):
+		_dust_heavy.color_ramp.set_color(0, Color(0.96, 0.98, 1.0, 0.85))
+	elif soft:
 		_dust_heavy.color_ramp.set_color(0, Color(0.36, 0.24, 0.13, 0.85) if surface == TrackData.Surface.MUD else Color(0.93, 0.82, 0.55, 0.8))
 	else:
 		_dust_heavy.color_ramp.set_color(0, Color(0.72, 0.48, 0.3, 0.75))
@@ -298,8 +378,17 @@ func update_fx(skids: SkidLayer) -> void:
 		w = 3.5
 	elif surface == TrackData.Surface.OFFTRACK:
 		col = Color(0.35, 0.28, 0.15, 0.14)
+	elif surface == TrackData.Surface.SNOW:
+		col = Color(0.45, 0.52, 0.62, 0.12)
+		w = 3.5
+	elif surface == TrackData.Surface.ICE:
+		col = Color(1.0, 1.0, 1.0, 0.1)
+		w = 1.5
 	if drifting or (in_throttle < -0.2 and speed() > 90.0):
-		col = Color(0.16, 0.08, 0.04, 0.16 + slip * 0.3)
+		if surface == TrackData.Surface.ICE or surface == TrackData.Surface.SNOW:
+			col = Color(0.3, 0.38, 0.5, 0.1 + slip * 0.2)
+		else:
+			col = Color(0.16, 0.08, 0.04, 0.16 + slip * 0.3)
 		w = 3.0
 	if speed() > 8.0:
 		skids.add_mark(_last_mark_l, wheels[0], col, w)
@@ -323,9 +412,12 @@ func _draw() -> void:
 	var dark := body_color.darkened(0.45)
 	var light := body_color.lightened(0.35)
 
-	# Drop shadow
-	draw_set_transform(Vector2(2.5, 3.0), 0.0, Vector2.ONE)
-	draw_rect(Rect2(-hl, -hw - 1.0, LENGTH, WIDTH + 2.0), Color(0, 0, 0, 0.32))
+	# Drop shadow: offset down-right in world space, further and fainter in the air.
+	var air := air_height()
+	var shadow_off := (Vector2(2.5, 3.0) + Vector2(0.45, 0.7) * air).rotated(-rotation) / scale.x
+	var shadow_scale := 1.0 / (1.0 + z / 160.0) * (1.0 + (z - air) / 160.0)
+	draw_set_transform(shadow_off, 0.0, Vector2.ONE * shadow_scale)
+	draw_rect(Rect2(-hl, -hw - 1.0, LENGTH, WIDTH + 2.0), Color(0, 0, 0, clampf(0.34 - air * 0.003, 0.15, 0.34)))
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 	# Wheels: rear fixed, front steered. Tread stripes scroll with wheel_phase.

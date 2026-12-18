@@ -1,0 +1,125 @@
+{
+  "name": "Overpass Eight",
+  "description": "A figure-8: fly over the wooden bridge, duck under it on the way back. Two jumps and rolling hills.",
+  "theme": "dirt",
+  "half_width": 36,
+  "verge_width": 20,
+  "background": "#56622e",
+  "decor_seed": 808,
+  "points": [
+    [
+      885,
+      207
+    ],
+    [
+      1059,
+      220
+    ],
+    [
+      1160,
+      380
+    ],
+    [
+      1059,
+      540
+    ],
+    [
+      885,
+      553
+    ],
+    [
+      747,
+      479
+    ],
+    [
+      640,
+      380
+    ],
+    [
+      533,
+      281
+    ],
+    [
+      395,
+      207
+    ],
+    [
+      221,
+      220
+    ],
+    [
+      120,
+      380
+    ],
+    [
+      221,
+      540
+    ],
+    [
+      395,
+      553
+    ],
+    [
+      533,
+      479
+    ],
+    [
+      640,
+      380
+    ],
+    [
+      747,
+      281
+    ]
+  ],
+  "patches": [
+    {
+      "type": "mud",
+      "x": 1156,
+      "y": 380,
+      "r": 30
+    },
+    {
+      "type": "sand",
+      "x": 124,
+      "y": 380,
+      "r": 30
+    }
+  ],
+  "elevation": [
+    {
+      "type": "bridge",
+      "from": 6,
+      "offset": -70,
+      "to": 6,
+      "offset_to": 70,
+      "h": 44,
+      "ramp": 100
+    },
+    {
+      "type": "ramp",
+      "at": 11,
+      "len": 80,
+      "h": 30
+    },
+    {
+      "type": "ramp",
+      "at": 1,
+      "offset": 40,
+      "len": 80,
+      "h": 30
+    },
+    {
+      "type": "hill",
+      "at": 3,
+      "len": 200,
+      "h": 26
+    },
+    {
+      "type": "hill",
+      "at": 9,
+      "len": 170,
+      "h": 22
+    }
+  ]
+}

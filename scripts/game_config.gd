@@ -5,6 +5,8 @@ extends RefCounted
 const TRACKS: Array[String] = [
 	"res://tracks/red_canyon.json",
 	"res://tracks/switchback_ridge.json",
+	"res://tracks/overpass_eight.json",
+	"res://tracks/frostbite_pass.json",
 ]
 
 const CAR_COLORS: Array[Color] = [

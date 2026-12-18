@@ -148,10 +148,30 @@ func _run_autotest() -> void:
 		track_index = i
 		_new_race(0, 2, false)
 		var t0 := Time.get_ticks_msec()
+		var deck_frames := 0
+		var tunnel_frames := 0
+		var max_air := 0.0
 		while race.state != Race.State.FINISHED and race.race_time < 300.0:
 			await get_tree().physics_frame
+			for c in race.cars:
+				deck_frames += 1 if c.on_deck else 0
+				tunnel_frames += 1 if c.in_tunnel else 0
+				max_air = maxf(max_air, c.air_height())
 		var res := race.get_results()
-		print("[autotest] %s: race_time=%.1fs (%d ms wall)" % [race.track.name, race.race_time, Time.get_ticks_msec() - t0])
+		var jumps := 0
+		for c in race.cars:
+			jumps += c.jumps
+		print("[autotest] %s: race_time=%.1fs (%d ms wall) jumps=%d max_air=%.0fpx deck_frames=%d tunnel_frames=%d" % [
+			race.track.name, race.race_time, Time.get_ticks_msec() - t0, jumps, max_air, deck_frames, tunnel_frames])
+		if not race.track.ramps.is_empty() and jumps == 0:
+			print("   FAIL: no car ever left the ground on a track with ramps")
+			ok = false
+		if not race.track.bridges.is_empty() and deck_frames == 0:
+			print("   FAIL: no car drove over the bridge")
+			ok = false
+		if not race.track.tunnels.is_empty() and tunnel_frames == 0:
+			print("   FAIL: no car drove through the tunnel")
+			ok = false
 		for r in res:
 			print("   %s %-6s finished=%s time=%s best=%s" % [GameConfig.ordinal(r["place"]), r["name"], r["finished"],
 				GameConfig.format_time(r["time"]), GameConfig.format_time(r["best_lap"])])
@@ -203,10 +223,11 @@ func _run_screenshots(dir: String) -> void:
 	await _save_shot(dir + "/countdown.png")
 	await get_tree().create_timer(9.0).timeout
 	await _save_shot(dir + "/race_red_canyon.png")
-	_menu.track_index = 1
-	start_race(2)
-	await get_tree().create_timer(16.0).timeout
-	await _save_shot(dir + "/race_switchback.png")
+	for ti in range(1, GameConfig.TRACKS.size()):
+		_menu.track_index = ti
+		start_race(2)
+		await get_tree().create_timer(12.0).timeout
+		await _save_shot(dir + "/race_%s.png" % race.track.name.to_snake_case())
 	_menu.track_index = 0
 	_menu.laps = 1
 	start_race(1)

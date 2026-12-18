@@ -1,0 +1,130 @@
+{
+  "name": "Frostbite Pass",
+  "description": "Packed snow, glare ice in the corners and a tunnel through the mountain. Brake early - then brake again.",
+  "theme": "snow",
+  "surface": "snow",
+  "half_width": 38,
+  "verge_width": 20,
+  "background": "#dde6ee",
+  "decor_seed": 2077,
+  "points": [
+    [
+      380,
+      640
+    ],
+    [
+      800,
+      640
+    ],
+    [
+      1080,
+      620
+    ],
+    [
+      1180,
+      520
+    ],
+    [
+      1170,
+      380
+    ],
+    [
+      1060,
+      300
+    ],
+    [
+      900,
+      300
+    ],
+    [
+      780,
+      230
+    ],
+    [
+      700,
+      120
+    ],
+    [
+      560,
+      95
+    ],
+    [
+      400,
+      120
+    ],
+    [
+      300,
+      220
+    ],
+    [
+      200,
+      250
+    ],
+    [
+      110,
+      330
+    ],
+    [
+      110,
+      500
+    ],
+    [
+      180,
+      610
+    ]
+  ],
+  "patches": [
+    {
+      "type": "ice",
+      "x": 1178,
+      "y": 455,
+      "r": 44
+    },
+    {
+      "type": "ice",
+      "x": 960,
+      "y": 636,
+      "r": 34
+    },
+    {
+      "type": "ice",
+      "x": 112,
+      "y": 415,
+      "r": 40
+    },
+    {
+      "type": "ice",
+      "x": 330,
+      "y": 185,
+      "r": 30
+    }
+  ],
+  "elevation": [
+    {
+      "type": "tunnel",
+      "from": 6,
+      "offset": 20,
+      "to": 9,
+      "offset_to": -10
+    },
+    {
+      "type": "ramp",
+      "at": 1,
+      "offset": -40,
+      "len": 80,
+      "h": 30
+    },
+    {
+      "type": "hill",
+      "at": 4,
+      "len": 200,
+      "h": 30
+    },
+    {
+      "type": "hill",
+      "at": 12,
+      "len": 160,
+      "h": 20
+    }
+  ]
+}

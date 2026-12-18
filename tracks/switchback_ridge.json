@@ -136,5 +136,25 @@
       "r": 26
     }
   ],
-  "decor_seed": 4242
+  "decor_seed": 4242,
+  "elevation": [
+    {
+      "type": "ramp",
+      "at": 1,
+      "len": 80,
+      "h": 30
+    },
+    {
+      "type": "hill",
+      "at": 21,
+      "len": 220,
+      "h": 28
+    },
+    {
+      "type": "hill",
+      "at": 14,
+      "len": 180,
+      "h": 20
+    }
+  ]
 }
