@@ -6,12 +6,17 @@ extends RefCounted
 ## Wheel rotation (radians) that gives full lock (the wheel picture turns this far).
 const WHEEL_MAX := deg_to_rad(120.0)
 ## Wheel steering is a sideways thumb slide from where the thumb landed:
-## this far (canvas px, ~2 cm on a phone) is full lock...
-const SLIDE_RANGE := 120.0
-## ...and wobbles smaller than this are ignored.
-const SLIDE_DEAD_ZONE := 8.0
-## >1 makes small slides gentle, for fine corrections.
-const SLIDE_CURVE := 1.5
+## this far (canvas px; a phone shows the game ~110 px per cm, so ~2.5 cm)
+## is full lock...
+const SLIDE_RANGE := 280.0
+## ...and wobbles smaller than this (~1 mm) are ignored.
+const SLIDE_DEAD_ZONE := 12.0
+## >1 makes small slides gentle, for fine corrections (half slide ~20%).
+const SLIDE_CURVE := 2.2
+## Wheel steering eases toward the thumb instead of snapping: this much per
+## second turning in, and faster back toward straight.
+const WHEEL_EASE_IN := 6.0
+const WHEEL_EASE_OUT := 12.0
 ## Stick deflection (0..1) below which the stick is ignored.
 const STICK_DEAD_ZONE := 0.25
 ## Steering per radian of heading error: full lock from ~29° off target.
@@ -31,6 +36,12 @@ static func wheel_steer(swept: float) -> float:
 static func slide_steer(dx: float) -> float:
 	var t := clampf((absf(dx) - SLIDE_DEAD_ZONE) / (SLIDE_RANGE - SLIDE_DEAD_ZONE), 0.0, 1.0)
 	return signf(dx) * pow(t, SLIDE_CURVE)
+
+
+## Moves the car's steering `current` toward the wheel's `target` over `dt`.
+static func ease_wheel(current: float, target: float, dt: float) -> float:
+	var back := absf(target) < absf(current) or signf(target) != signf(current)
+	return move_toward(current, target, (WHEEL_EASE_OUT if back else WHEEL_EASE_IN) * dt)
 
 
 ## Stick: "point where you want to go". `stick` is the deflection in screen
