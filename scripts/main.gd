@@ -10,8 +10,9 @@ extends Node
 ##                     chimes and whooshes; engines, skids and crashes are recordings).
 ##   --touch           Starts in touch mode (phone layout) without touching the screen.
 ##   --online-check=<ws://relay>  Online client checks against a local relay; exits 0/1.
+##   --shot-online=<dir>  Screenshots of the online screens with made-up players.
 
-enum Mode { MENU, RACE, RESULTS }
+enum Mode { MENU, RACE, RESULTS, ONLINE }
 
 const RaceScene := preload("res://scenes/Race.tscn")
 
@@ -32,6 +33,9 @@ var _rotate: RotateOverlay
 var _update_waiting: bool = false   ## A newer web build is ready; applied at the menu.
 ## Applies a waiting web update (reloads the page); swapped out by the autotest.
 var _pwa_update: Callable = JavaScriptBridge.pwa_update
+var server_url: String = GameConfig.ONLINE_SERVER_URL   ## Relay address; "" hides ONLINE.
+var _online: OnlineMenu
+var _net: NetSession
 
 
 func _ready() -> void:
@@ -77,6 +81,12 @@ func _ready() -> void:
 	_results = FinishScreen.new()
 	_results.visible = false
 	_ui.add_child(_results)
+	_online = OnlineMenu.new()
+	_online.visible = false
+	_ui.add_child(_online)
+	_net = NetSession.new()
+	add_child(_net)
+	_wire_online()
 
 	_menu.play_requested.connect(start_race)
 	_menu.track_changed.connect(_on_track_changed)
@@ -85,6 +95,10 @@ func _ready() -> void:
 	_results.menu_requested.connect(show_menu)
 
 	var args := OS.get_cmdline_user_args()
+	for a in args:
+		if a.begins_with("--online-server="):
+			server_url = a.substr(16)
+	_refresh_online_button()
 	if "--touch" in args or WebShell.is_mobile():
 		TouchControls.touch_mode = true
 		_on_touch_mode_started.call_deferred()
@@ -94,6 +108,9 @@ func _ready() -> void:
 			return
 		if a.begins_with("--shot="):
 			_run_screenshots.call_deferred(a.substr(7))
+			return
+		if a.begins_with("--shot-online="):
+			_run_online_screenshots.call_deferred(a.substr(14))
 			return
 		if a.begins_with("--online-check="):
 			_run_online_check.call_deferred(a.substr(15))
@@ -114,6 +131,7 @@ func _ready() -> void:
 
 func show_menu() -> void:
 	mode = Mode.MENU
+	_online.visible = false
 	_results.visible = false
 	_menu.visible = true
 	_dim.visible = true
@@ -192,7 +210,7 @@ func _on_web_update() -> void:
 
 
 func _apply_waiting_update() -> void:
-	if not _update_waiting:
+	if not _update_waiting or mode == Mode.ONLINE:
 		return
 	# Reloads the page on success; if it can't, stay on this build.
 	if _pwa_update.call() != OK:
@@ -204,13 +222,105 @@ func _on_touch_mode_started() -> void:
 	_hud.queue_redraw()
 	_menu.apply_touch_mode()
 	_results.apply_touch_mode()
+	_online.apply_touch_mode()
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("toggle_mute"):
 		toggle_mute()
 	elif event.is_action_pressed("back_to_menu") and mode != Mode.MENU:
-		show_menu()
+		_back_to_menu()
+
+
+## Leaving any screen for the main menu; online, that means leaving the room.
+func _back_to_menu() -> void:
+	if _net.code != "":
+		_net.leave()
+	show_menu()
+
+
+# --------------------------------------------------------------------------
+# Online
+# --------------------------------------------------------------------------
+
+func _wire_online() -> void:
+	_menu.online_requested.connect(_open_online)
+	_online.back_pressed.connect(_back_to_menu)
+	_online.leave_pressed.connect(_back_to_menu)
+	_online.retry_pressed.connect(_open_online)
+	_online.update_pressed.connect(func() -> void:
+		if OS.has_feature("web"):
+			if _pwa_update.call() != OK:
+				JavaScriptBridge.eval("location.reload()"))
+	_online.create_pressed.connect(func(n: String) -> void:
+		if _remember_name(n):
+			_online.show_message("Connecting…", false)
+			_net.create_room(server_url, n))
+	_online.join_pressed.connect(func(n: String, code: String) -> void:
+		if not _remember_name(n):
+			return
+		if code.length() != 4:
+			_online.show_message("Enter the 4-letter room code", true)
+			return
+		_online.show_message("Joining…", false)
+		_net.join_room(server_url, code, n))
+	_online.settings_changed.connect(func(t: int, l: int, f: int) -> void: _net.send_settings(t, l, f))
+	_online.start_pressed.connect(func() -> void: _net.send_start())
+	_net.lobby_changed.connect(_on_lobby_changed)
+	_net.refused.connect(_on_net_refused)
+	_net.connection_failed.connect(_on_net_failed)
+
+
+func _refresh_online_button() -> void:
+	_menu.set_online_available(server_url != "")
+
+
+func _open_online() -> void:
+	mode = Mode.ONLINE
+	_menu.visible = false
+	_results.visible = false
+	_dim.visible = true
+	_online.visible = true
+	# After a page reload, go straight back into the room this tab was in.
+	var saved := SessionStore.load()
+	if not saved.is_empty() and GameSettings.player_name != "" and _net.code == "":
+		_online.show_message("Rejoining room %s…" % saved["code"], false)
+		_net.join_room(server_url, saved["code"], GameSettings.player_name, saved["pid"])
+		return
+	_online.show_entry()
+
+
+func _remember_name(n: String) -> bool:
+	if n == "":
+		_online.show_message("Enter a name", true)
+		return false
+	GameSettings.player_name = n
+	GameSettings.save_to()
+	return true
+
+
+func _on_lobby_changed(players: Array, host_pid: String, settings: Dictionary, phase: String) -> void:
+	if mode == Mode.ONLINE:
+		_online.show_lobby(_net.code, players, host_pid, _net.pid, settings, phase)
+
+
+func _on_net_refused(reason: String) -> void:
+	SessionStore.clear()
+	match reason:
+		"version":
+			_online.show_update_needed()
+		"full":
+			_online.show_message("Room is full", true)
+		"no_room":
+			_online.show_message("No room with that code", true)
+		"name":
+			_online.show_message("Enter a name", true)
+		_:
+			_online.show_message(OnlineMenu.UNREACHABLE, true)
+
+
+func _on_net_failed() -> void:
+	_online.show_message(OnlineMenu.UNREACHABLE, true)
 
 
 # --------------------------------------------------------------------------
@@ -249,6 +359,91 @@ func _check_web_update_path() -> bool:
 	_update_waiting = false
 	print("[autotest] web update path: ", "ok" if ok else "FAIL")
 	return ok
+
+
+## Online menu and lobby screens, and what the game shows for each outcome.
+func _check_online_menu() -> bool:
+	var fails: Array[String] = []
+	var saved_url := server_url
+	server_url = ""
+	_refresh_online_button()
+	if _menu._online_btn.visible:
+		fails.append("ONLINE shown with no server address")
+	server_url = "ws://test"
+	_refresh_online_button()
+	if not _menu._online_btn.visible:
+		fails.append("ONLINE hidden with a server address")
+
+	_open_online()
+	var om := _online
+	if mode != Mode.ONLINE or not om.visible or _menu.visible:
+		fails.append("ONLINE opens the online screen")
+	om._name_edit.text = "ABCDEFGHIJKLMNOP"
+	if om._name_edit.max_length != 12:
+		fails.append("name field allows %d characters" % om._name_edit.max_length)
+	om._code_edit.text = "k1oZ"
+	om._on_code_changed(om._code_edit.text)
+	if om._code_edit.text != "KZ":
+		fails.append("code field kept '%s' (want KZ)" % om._code_edit.text)
+
+	var players := [
+		{"pid": "a", "name": "Asaf", "order": 0, "connected": true},
+		{"pid": "b", "name": "Dana", "order": 1, "connected": false},
+	]
+	var st := {"track": 1, "laps": 3, "fill": 0}
+	om.show_lobby("K7QX", players, "a", "b", st, "lobby")
+	if om._start_btn.visible or om._fill_btn.visible or om._track_btn.visible:
+		fails.append("non-host sees host controls")
+	om.show_lobby("K7QX", players, "a", "a", st, "lobby")
+	if not (om._start_btn.visible and om._fill_btn.visible and om._track_btn.visible and om._laps_btn.visible):
+		fails.append("host lacks host controls")
+	if om._code_label.text != "K7QX":
+		fails.append("room code not shown")
+	var fills: Array[int] = []
+	var grab_fill := func(_t: int, _l: int, f: int) -> void: fills.append(f)
+	om.settings_changed.connect(grab_fill)
+	for i in 3:
+		om._fill_btn.pressed.emit()
+		st["fill"] = fills[-1]
+		om.show_lobby("K7QX", players, "a", "a", st, "lobby")
+	om.settings_changed.disconnect(grab_fill)
+	if fills != [4, 8, 0]:
+		fails.append("fill cycles %s (want [4, 8, 0])" % [fills])
+	om.show_lobby("K7QX", players, "a", "b", st, "racing")
+	if om._status.text != "Race in progress — you're in the next one":
+		fails.append("late joiner note: '%s'" % om._status.text)
+
+	_on_net_failed()
+	if om._message.text != "Can't reach online races — they may be full for today. Try again later.":
+		fails.append("unreachable message: '%s'" % om._message.text)
+	for pair in [["full", "Room is full"], ["no_room", "No room with that code"], ["name", "Enter a name"]]:
+		_on_net_refused(pair[0])
+		if om._message.text != pair[1]:
+			fails.append("refused %s shows '%s'" % [pair[0], om._message.text])
+	_on_net_refused("version")
+	if not om._update_btn.visible or om._message.text != "Update needed":
+		fails.append("old version doesn't offer the update")
+
+	# A web update waits while online, and applies back at the main menu.
+	var calls := [0]
+	_pwa_update = func() -> Error:
+		calls[0] += 1
+		return OK
+	_on_web_update()
+	_apply_waiting_update()
+	if calls[0] != 0:
+		fails.append("update applied while online")
+	show_menu()
+	if calls[0] != 1:
+		fails.append("update not applied after leaving online mode")
+	_pwa_update = JavaScriptBridge.pwa_update
+	_update_waiting = false
+	server_url = saved_url
+	_refresh_online_button()
+	for f in fails:
+		print("   FAIL: ", f)
+	print("[autotest] online menu: ", "ok" if fails.is_empty() else "FAIL")
+	return fails.is_empty()
 
 
 ## An online grid of 2 players + 3 computer cars, seen from the host (pid "a").
@@ -309,6 +504,7 @@ func _check_online_roster() -> bool:
 func _run_autotest() -> void:
 	var ok := _check_web_update_path()
 	ok = _check_online_roster() and ok
+	ok = _check_online_menu() and ok
 	_menu.visible = false
 	for i in GameConfig.TRACKS.size():
 		track_index = i
@@ -420,6 +616,33 @@ func _run_screenshots(dir: String) -> void:
 	await _save_shot(dir + "/results.png")
 	Sfx.shutdown()
 	await get_tree().create_timer(0.2).timeout
+	get_tree().quit()
+
+
+func _run_online_screenshots(dir: String) -> void:
+	DirAccess.make_dir_recursive_absolute(dir)
+	Sfx.set_muted(true)
+	server_url = "ws://example"
+	_refresh_online_button()
+	show_menu()
+	await get_tree().create_timer(1.5).timeout
+	await _save_shot(dir + "/online_menu.png")
+	_open_online()
+	_online._name_edit.text = "Asaf"
+	await get_tree().create_timer(0.5).timeout
+	await _save_shot(dir + "/online_entry.png")
+	var players := []
+	for n in ["Asaf", "Dana", "Omer", "Noa", "Itai", "Maya", "Yoav", "Tamar", "Ronen", "Shira"]:
+		players.append({"pid": n, "name": n, "order": players.size(), "connected": n != "Noa"})
+	_online.show_lobby("K7QX", players, "Asaf", "Asaf", {"track": 2, "laps": 5, "fill": 8}, "lobby")
+	await get_tree().create_timer(0.5).timeout
+	await _save_shot(dir + "/online_lobby_host.png")
+	_online.show_lobby("K7QX", players, "Asaf", "Dana", {"track": 2, "laps": 5, "fill": 8}, "lobby")
+	await get_tree().create_timer(0.5).timeout
+	await _save_shot(dir + "/online_lobby_guest.png")
+	_on_net_failed()
+	await get_tree().create_timer(0.5).timeout
+	await _save_shot(dir + "/online_unreachable.png")
 	get_tree().quit()
 
 

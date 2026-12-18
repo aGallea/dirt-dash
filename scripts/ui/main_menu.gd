@@ -5,6 +5,7 @@ extends Control
 signal play_requested(humans: int)
 signal track_changed(index: int)
 signal sound_toggled
+signal online_requested
 
 var track_index: int = 0
 var laps: int = GameConfig.DEFAULT_LAPS
@@ -16,6 +17,7 @@ var _sound_btn: Button
 var _desc: Label
 var _play1: Button
 var _play2: Button
+var _online_btn: Button
 var _controls_btn: Button
 var _help: Label
 var _ios_hint: Label
@@ -47,6 +49,8 @@ func _ready() -> void:
 
 	_play1 = _button(box, "PLAY 1P  vs 3 CPU", func() -> void: play_requested.emit(1))
 	_play2 = _button(box, "PLAY 2P  vs 2 CPU", func() -> void: play_requested.emit(2))
+	_online_btn = _button(box, "PLAY ONLINE", func() -> void: online_requested.emit())
+	_online_btn.visible = false
 	_track_btn = _button(box, "", _cycle_track)
 	_desc = UIStyle.label("", 13, Color("bfae8f"))
 	_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -70,6 +74,13 @@ func _ready() -> void:
 	await get_tree().process_frame
 	_recentre()
 	grab()
+
+
+## ONLINE appears only when the game knows where the relay is.
+func set_online_available(on: bool) -> void:
+	_online_btn.visible = on
+	_panel.reset_size()
+	_recentre.call_deferred()
 
 
 func _recentre() -> void:
@@ -115,7 +126,7 @@ func _cycle_controls() -> void:
 ## Phones: bigger buttons, touch help, and no 2-player (one screen, one player).
 func apply_touch_mode() -> void:
 	_play2.visible = false
-	for b in [_play1, _track_btn, _laps_btn, _controls_btn, _sound_btn]:
+	for b in [_play1, _online_btn, _track_btn, _laps_btn, _controls_btn, _sound_btn]:
 		b.custom_minimum_size.y = 56.0
 		b.add_theme_font_size_override("font_size", 22)
 	_help.text = TOUCH_HELP
