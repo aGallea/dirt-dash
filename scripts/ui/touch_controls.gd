@@ -52,6 +52,7 @@ var muted: bool = false:
 
 ## Narrowest column used for controls: below this they overlap the track edge.
 const MIN_COLUMN := 170.0
+const PAD_REACH := 96.0   ## Right-thumb cross: centre to each button's centre.
 const STRIP_COLOR := Color(0.07, 0.06, 0.05, 0.88)
 const BUTTON_COLOR := Color(0.2, 0.13, 0.08, 0.85)
 const BUTTON_LIT := Color("d9772f")
@@ -72,17 +73,19 @@ func layout_rects(view: Rect2) -> Dictionary:
 	var game_x := UIStyle.center_in(view, UIStyle.BASE_SIZE).x
 	var col := maxf(game_x - view.position.x, MIN_COLUMN)
 	var lx := view.position.x + col * 0.5
-	var rx := view.end.x - col * 0.5
 	var top := view.position.y
 	var h := view.size.y
 	var steer_r := minf(col * 0.46, 80.0)
+	# Centre of the right-thumb cross, low on the right.
+	var pad := Vector2(view.end.x - 150.0, top + h * 0.70)
 	return {
 		"steer": Rect2(Vector2(lx, top + h * 0.72) - Vector2.ONE * steer_r, Vector2.ONE * steer_r * 2.0),
-		# Square buttons; the rects are what's drawn and also the hit areas.
-		"gas": _box(Vector2(rx, top + h * 0.80), Vector2.ONE * 124.0),
-		"brake": _box(Vector2(rx, top + h * 0.585), Vector2.ONE * 92.0),
-		"fire": _box(Vector2(rx, top + h * 0.44), Vector2.ONE * 84.0),   # uses the held item
-		"nitro": _box(Vector2(rx, top + h * 0.30), Vector2.ONE * 92.0),
+		# Round buttons in a cross, like a gamepad's face buttons; the rects are
+		# their bounding squares. Taps go to the nearest one (button_at).
+		"gas": _box(pad + Vector2(0, PAD_REACH), Vector2.ONE * 112.0),
+		"brake": _box(pad - Vector2(PAD_REACH, 0), Vector2.ONE * 96.0),
+		"nitro": _box(pad + Vector2(PAD_REACH, 0), Vector2.ONE * 96.0),
+		"fire": _box(pad - Vector2(0, PAD_REACH), Vector2.ONE * 96.0),   # uses the held item
 		"menu": Rect2(view.position + Vector2(12, 12), Vector2(56, 48)),
 		"mute": Rect2(view.position + Vector2(76, 12), Vector2(56, 48)),
 	}
@@ -145,10 +148,9 @@ func _press(index: int, pos: Vector2) -> void:
 		stick_origin = pos
 		stick = Vector2.ZERO
 	else:
-		for key in ["gas", "brake", "nitro", "fire"]:
-			if not _owner.has(key) and (r[key] as Rect2).grow(10.0).has_point(pos):
-				_owner[key] = index
-				break
+		var key := button_at(pos, r)
+		if key != "" and not _owner.has(key):
+			_owner[key] = index
 	_update_outputs()
 
 
@@ -180,6 +182,21 @@ func _drag_to(index: int, pos: Vector2) -> void:
 
 
 ## The left side of the screen steers: the thumb can land anywhere there.
+## The right-thumb button under `pos` (the nearest, within its circle plus a
+## little slack), or "" for none. Circles, not the bounding squares: in the
+## cross the squares' corners overlap.
+func button_at(pos: Vector2, r: Dictionary) -> String:
+	var best := ""
+	var best_d := INF
+	for key in ["gas", "brake", "nitro", "fire"]:
+		var box: Rect2 = r[key]
+		var d := pos.distance_to(box.get_center())
+		if d <= box.size.x * 0.5 + 10.0 and d < best_d:
+			best = key
+			best_d = d
+	return best
+
+
 func _in_steer_zone(pos: Vector2) -> bool:
 	var view := UIStyle.visible_rect(self)
 	return pos.x < view.position.x + view.size.x * 0.4
@@ -255,8 +272,13 @@ func _draw_stick(rect: Rect2) -> void:
 func _draw_button(rect: Rect2, text: String, lit: bool, accent: Color) -> void:
 	var c := rect.get_center()
 	var rad := rect.size.x * 0.5 * (0.94 if lit else 1.0)
-	_draw_pad(c, rad, Color(0.05, 0.05, 0.06, 0.72), accent.lightened(0.25) if lit else accent,
-			Color(accent, 0.78) if lit else Color(0, 0, 0, 0), Color(accent, 0.45) if lit else Color(0, 0, 0, 0))
+	draw_circle(c + Vector2(0, 3), rad, Color(0, 0, 0, 0.35), true, -1.0, true)   # drop shadow
+	draw_circle(c, rad, Color(0.05, 0.05, 0.06, 0.72), true, -1.0, true)
+	if lit:
+		draw_circle(c, rad, Color(accent, 0.78), true, -1.0, true)
+	draw_arc(c, rad - 2.0, 0.0, TAU, 64, accent.lightened(0.25) if lit else accent, 4.0, true)
+	if lit:
+		draw_arc(c, rad + 4.0, 0.0, TAU, 64, Color(accent, 0.45), 4.0, true)   # glow
 	var ink := Color.WHITE if lit else Color(0.96, 0.92, 0.85)
 	var icon_c := c - Vector2(0, rad * 0.14)
 	var s := rad * 0.56
@@ -328,46 +350,19 @@ func _draw_fire(rect: Rect2) -> void:
 	var has := item_kind != ItemIcons.Kind.NONE
 	var accent := ItemIcons.accent(item_kind)
 	var rad := rect.size.x * 0.5 * (0.94 if lit else 1.0)
-	var glow := Color(accent, 0.3 + 0.15 * sin(Time.get_ticks_msec() / 160.0)) if has else Color(0, 0, 0, 0)
-	_draw_pad(c, rad, Color(0.05, 0.05, 0.06, 0.72 if has else 0.45), accent if has else Color(accent, 0.5),
-			Color(accent, 0.45) if lit and has else Color(0, 0, 0, 0), glow)
+	draw_circle(c + Vector2(0, 3), rad, Color(0, 0, 0, 0.35), true, -1.0, true)
+	draw_circle(c, rad, Color(0.05, 0.05, 0.06, 0.72 if has else 0.45), true, -1.0, true)
+	if lit and has:
+		draw_circle(c, rad, Color(accent, 0.45), true, -1.0, true)
+	draw_arc(c, rad - 2.0, 0.0, TAU, 64, accent if has else Color(accent, 0.5), 4.0, true)
 	if has:
+		draw_arc(c, rad + 4.0, 0.0, TAU, 64, Color(accent, 0.3 + 0.15 * sin(Time.get_ticks_msec() / 160.0)), 3.0, true)
 		ItemIcons.draw(self, item_kind, c - Vector2(0, rad * 0.08), rad * 1.25)
 		queue_redraw()   # keep the glow pulsing
 	else:
 		var font := ThemeDB.fallback_font
 		var w := font.get_string_size("FIRE", HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
 		draw_string(font, c + Vector2(-w * 0.5, 5), "FIRE", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(1, 1, 1, 0.4))
-
-
-## A right-thumb button: a rounded square with a drop shadow, a coloured rim,
-## an optional fill (pressed) and an optional outer glow. Transparent = none.
-func _draw_pad(c: Vector2, half: float, base: Color, rim: Color, fill: Color, glow: Color) -> void:
-	var r := Rect2(c - Vector2.ONE * half, Vector2.ONE * half * 2.0)
-	var corner := int(half * 0.28)
-	var box := StyleBoxFlat.new()
-	box.anti_aliasing = true
-	box.set_corner_radius_all(corner)
-	if glow.a > 0.0:
-		box.bg_color = Color(0, 0, 0, 0)
-		box.border_color = glow
-		box.set_border_width_all(4)
-		box.set_corner_radius_all(corner + 6)
-		draw_style_box(box, r.grow(6.0))
-		box.set_corner_radius_all(corner)
-	box.border_color = Color(0, 0, 0, 0)
-	box.set_border_width_all(0)
-	box.bg_color = Color(0, 0, 0, 0.35)   # drop shadow
-	draw_style_box(box, Rect2(r.position + Vector2(0, 3), r.size))
-	box.bg_color = base
-	draw_style_box(box, r)
-	if fill.a > 0.0:
-		box.bg_color = fill
-		draw_style_box(box, r)
-	box.bg_color = Color(0, 0, 0, 0)
-	box.border_color = rim
-	box.set_border_width_all(4)
-	draw_style_box(box, r.grow(-1.0))
 
 
 func _draw_small_button(rect: Rect2) -> void:

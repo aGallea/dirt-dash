@@ -174,7 +174,8 @@ On a phone the game opens in the touch layout (and switches to it on any device 
     where your thumb lands and follows it if you push past its edge, so there is no middle to find.
   * **Wheel**: slide your thumb left / right from where it lands. It steers like the keyboard
     (relative to the car) and straightens when you let go.
-* **Right thumb:** **GAS**, **BRAKE** (hold to reverse), **NITRO** and **FIRE** (uses the item it shows). Steer and accelerate at the same
+* **Right thumb:** four buttons in a cross, like a gamepad: **GAS** at the bottom, **BRAKE** on the
+  left (hold to reverse), **NITRO** on the right and **FIRE** on top (uses the item it shows). Steer and accelerate at the same
   time; a thumb that slides off a button keeps it pressed until you lift it.
 * Top left: **◀** back to the menu, and the speaker button to mute.
 * Touch play is single-player (Play 2P is hidden on phones). The Controls and Sound choices are saved
