@@ -24,9 +24,13 @@ const IMPACT := preload("res://assets/audio/impact.ogg")
 ## Engine loudness for your car; computer cars are ENGINE_CPU of that.
 const ENGINE_DB := -7.0
 const ENGINE_CPU := 0.3
-## Low-pass cutoff off the throttle .. fully on it (Hz).
+## Low-pass cutoff off the throttle .. fully on it (Hz). Above ~3 kHz the
+## recording is fizz: opening to 8 kHz made pressing gas sound cluttered.
 const CUTOFF_OFF := 1300.0
-const CUTOFF_ON := 8000.0
+const CUTOFF_ON := 2800.0
+## Computer engines open only this much of the way on the gas, so they stay
+## dark behind yours instead of stacking up hiss.
+const CPU_BRIGHT := 0.3
 const SKID_DB := -9.0
 const IMPACT_DB := -3.0
 ## Hits closer together than this fold into one impact (scrapes report every frame).
@@ -110,7 +114,9 @@ func _make_recorded_players() -> void:
 			AudioServer.add_bus(idx)
 			AudioServer.set_bus_name(idx, bus)
 			AudioServer.set_bus_send(idx, "Master")
-			AudioServer.add_bus_effect(idx, AudioEffectLowPassFilter.new())
+			var lp := AudioEffectLowPassFilter.new()
+			lp.db = AudioEffectFilter.FILTER_12DB   # the default 6 dB/oct leaks fizz
+			AudioServer.add_bus_effect(idx, lp)
 			AudioServer.add_bus_effect(idx, AudioEffectPanner.new())
 		_lowpass.append(AudioServer.get_bus_effect(idx, 0) as AudioEffectLowPassFilter)
 		_panner.append(AudioServer.get_bus_effect(idx, 1) as AudioEffectPanner)
@@ -218,7 +224,7 @@ func set_engine(index: int, speed01: float, boosting: bool, loud: bool, throttle
 		rpm += 0.18
 	_t_pitch[index] = (0.7 + rpm) * CAR_PITCH[index]
 	var ld := thr * (0.7 if airborne else 1.0)
-	_t_load[index] = minf(ld + (0.3 if boosting else 0.0), 1.0)
+	_t_load[index] = minf(ld + (0.3 if boosting else 0.0), 1.0) * (1.0 if loud else CPU_BRIGHT)
 	_t_vol[index] = (1.0 if loud else ENGINE_CPU) * (0.55 + 0.25 * clampf(s, 0.0, 1.0) + 0.2 * ld)
 	_t_pan[index] = clampf(pan, -1.0, 1.0) * 0.6
 
@@ -267,8 +273,10 @@ func _impact_db(st: float) -> float:
 	return IMPACT_DB + linear_to_db(0.35 + 0.65 * st)
 
 
-func whoosh() -> void:
-	_add_voice("whoosh", 0.6, 0.0, 0.25)
+## Nitro whoosh: full for your car, quiet for computer cars (they boost
+## together just after GO, and stacked full-volume noise drowned the race).
+func whoosh(loud: bool = true) -> void:
+	_add_voice("whoosh", 0.6, 0.0, 0.25 if loud else 0.07)
 
 
 func _add_voice(kind: String, dur: float, freq: float, amp: float, delay: float = 0.0) -> void:
