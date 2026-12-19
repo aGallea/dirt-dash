@@ -138,9 +138,11 @@ Playing alone (1P or online), the arrow keys, `Enter` and `Right Shift` drive yo
 On a phone the game opens in the touch layout (and switches to it on any device at the first touch):
 
 * **Left thumb: steering.** Choose it in the menu with **Controls**:
-  * **Wheel** (default): turn it like a steering wheel. It steers like the keyboard (relative to the
-    car) and springs back to centre when you let go.
-  * **Stick**: point where you want the car to go on screen; the car turns toward that direction.
+  * **Stick** (default): put your thumb down anywhere on the left side and push toward where you
+    want to go on screen (up = up the screen); the car turns to face that way. The stick centres
+    where your thumb lands and follows it if you push past its edge, so there is no middle to find.
+  * **Wheel**: slide your thumb left / right from where it lands. It steers like the keyboard
+    (relative to the car) and straightens when you let go.
 * **Right thumb:** **GAS**, **BRAKE** (hold to reverse) and **NITRO**. Steer and accelerate at the same
   time; a thumb that slides off a button keeps it pressed until you lift it.
 * Top left: **◀** back to the menu, and the speaker button to mute.

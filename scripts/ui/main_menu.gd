@@ -24,7 +24,9 @@ var _ios_hint: Label
 var _panel: PanelContainer
 
 const KEYS_HELP := "P1: W A S D  drive  ·  L-Shift / Space  nitro  (1 player: arrows too)\nP2: Arrow keys  drive  ·  R-Shift / Enter  nitro\nM: mute  ·  Esc: back to menu"
-const TOUCH_HELP := "Left thumb: slide left / right to steer  ·  Right thumb: GAS / BRAKE / NITRO\nTop-left buttons: back to menu  ·  sound"
+const TOUCH_HELP := "Left thumb: %s  ·  Right thumb: GAS / BRAKE / NITRO\nTop-left buttons: back to menu  ·  sound"
+const STEER_HELP := {"stick": "push where you want to go", "wheel": "slide left / right to steer"}
+var _touch_help := false
 
 
 func _ready() -> void:
@@ -129,7 +131,8 @@ func apply_touch_mode() -> void:
 	for b in [_play1, _online_btn, _track_btn, _laps_btn, _controls_btn, _sound_btn]:
 		b.custom_minimum_size.y = 56.0
 		b.add_theme_font_size_override("font_size", 22)
-	_help.text = TOUCH_HELP
+	_touch_help = true
+	_refresh()
 	_panel.reset_size()
 	await get_tree().process_frame
 	_recentre()
@@ -142,3 +145,5 @@ func _refresh() -> void:
 	_laps_btn.text = "LAPS:  %d  >" % laps
 	_controls_btn.text = "CONTROLS:  %s  >" % GameSettings.controls.to_upper()
 	_sound_btn.text = "SOUND:  %s" % ("OFF" if GameSettings.muted else "ON")
+	if _touch_help:
+		_help.text = TOUCH_HELP % STEER_HELP.get(GameSettings.controls, STEER_HELP["stick"])
