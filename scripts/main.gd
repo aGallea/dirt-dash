@@ -618,6 +618,20 @@ func _check_online_roster() -> bool:
 	return ok
 
 
+## A computer car's nitro gets a quiet whoosh; yours stays full.
+func _check_boost_sound() -> bool:
+	_new_race(1, 1, false)
+	var amps := {}
+	for car in race.cars:
+		Sfx._voices.clear()
+		race._on_car_boosted(car)
+		amps[car.is_human] = Sfx._voices[-1]["amp"] if not Sfx._voices.is_empty() else 0.0
+	Sfx._voices.clear()
+	var ok: bool = amps.get(false, 1.0) <= amps.get(true, 0.0) * 0.35
+	print("[autotest] boost sound (yours %.2f, computer %.2f): %s" % [amps.get(true, 0.0), amps.get(false, 0.0), "ok" if ok else "FAIL"])
+	return ok
+
+
 ## One player on the keyboard drives with WASD or the arrows; with two
 ## players each keeps their own keys.
 func _check_solo_keys() -> bool:
@@ -651,6 +665,7 @@ func _run_autotest() -> void:
 	ok = _check_online_end_rule() and ok
 	ok = _check_online_results_menu() and ok
 	ok = _check_solo_keys() and ok
+	ok = _check_boost_sound() and ok
 	_menu.visible = false
 	for i in GameConfig.TRACKS.size():
 		track_index = i

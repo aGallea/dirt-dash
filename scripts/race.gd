@@ -666,7 +666,7 @@ func _on_car_boosted(car: Car) -> void:
 	_spawn_burst(car.global_position - car.forward() * 12.0, Color(0.75, 0.52, 0.32), 16, 120.0, 0.6)
 	if attract_mode:
 		return
-	Sfx.whoosh()
+	Sfx.whoosh(car.is_you if online else car.is_human)
 	if car.is_human:
 		add_shake(2.0)
 

@@ -59,6 +59,13 @@ func _run() -> void:
 	sfx.settle()
 	check(sfx.engine_player(0).volume_db > sfx.engine_player(1).volume_db + 6.0, "your engine is louder than CPU engines")
 	check(absf(sfx.engine_player(0).pitch_scale - sfx.engine_player(1).pitch_scale) > 0.03, "cars have different engine notes")
+	# Gas brightens your engine but never lets the recording's fizz through
+	# (8 kHz made pressing gas sound cluttered), and computer engines stay
+	# dark so four of them don't stack up hiss.
+	check(sfx.engine_cutoff(0) <= 3000.0, "full gas opens your engine only to ~3 kHz (got %.0f Hz)" % sfx.engine_cutoff(0))
+	check(sfx.engine_cutoff(1) <= 1600.0, "computer engines stay dark on full gas (got %.0f Hz)" % sfx.engine_cutoff(1))
+	var lp := AudioServer.get_bus_effect(AudioServer.get_bus_index("Engine0"), 0) as AudioEffectLowPassFilter
+	check(lp.db != AudioEffectFilter.FILTER_6DB, "engine filter cuts steeply (12 dB/octave or more)")
 
 	# Pan follows the car's screen position.
 	sfx.set_engine(2, 0.5, false, false, 1.0, false, -1.0)
@@ -82,6 +89,16 @@ func _run() -> void:
 	sfx.set_hiss(1.0)
 	sfx.settle()
 	check(sfx.skid_player().stream != null and sfx.skid_player().volume_db > quiet + 20.0, "sliding plays the skid recording")
+
+	# Nitro whoosh: computer cars boost a second after GO, so theirs must not
+	# be full-volume noise stacking up with yours.
+	sfx._voices.clear()
+	sfx.whoosh()
+	var mine_amp: float = sfx._voices[-1]["amp"]
+	sfx.whoosh(false)
+	var cpu_amp: float = sfx._voices[-1]["amp"]
+	check(cpu_amp <= mine_amp * 0.35, "a computer car's nitro whoosh is quiet (%.2f vs yours %.2f)" % [cpu_amp, mine_amp])
+	sfx._voices.clear()
 
 	# Impacts: recorded, louder for harder hits, and pile-ups fold into one.
 	var plays := [0]
