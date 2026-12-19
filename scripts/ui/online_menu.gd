@@ -36,6 +36,7 @@ var _message: Label
 var _retry_btn: Button
 var _update_btn: Button
 var _buttons: Array[Button] = []
+var _keypad: KeyPad
 var _track_names: Array[String] = []
 var _settings := {"track": 0, "laps": 3, "fill": 0}
 
@@ -97,6 +98,10 @@ func _ready() -> void:
 	_message.custom_minimum_size = Vector2(420, 0)
 	_notice.add_child(_message)
 	_update_btn = _button(_notice, "UPDATE NOW", func() -> void: update_pressed.emit())
+	_keypad = KeyPad.new()
+	add_child(_keypad)
+	_name_edit.gui_input.connect(_on_edit_input.bind(_name_edit, "Your name", ""))
+	_code_edit.gui_input.connect(_on_edit_input.bind(_code_edit, "Room code", NetSession.CODE_LETTERS))
 	_retry_btn = _button(_notice, "TRY AGAIN", func() -> void: retry_pressed.emit())
 	_button(_notice, "BACK", func() -> void: back_pressed.emit())
 
@@ -143,6 +148,17 @@ func _show_page(page: Control) -> void:
 
 func _recentre() -> void:
 	_panel.position = UIStyle.center_in(UIStyle.visible_rect(self), _panel.size)
+
+
+## Phones: a tap on a field opens the in-game keypad.
+func _on_edit_input(event: InputEvent, field: LineEdit, title: String, allowed: String) -> void:
+	if not TouchControls.touch_mode or _keypad.visible:
+		return
+	# On lift: opening on touch-down would let the same tap hit a key.
+	var tap: bool = (event is InputEventMouseButton and not event.pressed and event.button_index == MOUSE_BUTTON_LEFT) \
+		or (event is InputEventScreenTouch and not event.pressed)
+	if tap:
+		_keypad.open(field, title, allowed)
 
 
 ## Room codes use only the letters the relay accepts.
@@ -219,6 +235,8 @@ func _change(key: String, value: int) -> void:
 
 ## Phones: bigger buttons.
 func apply_touch_mode() -> void:
+	for e in [_name_edit, _code_edit]:
+		e.virtual_keyboard_enabled = false
 	for b in _buttons:
 		b.custom_minimum_size.y = 56.0
 		b.add_theme_font_size_override("font_size", 22)
