@@ -215,6 +215,10 @@ func _race(url: String) -> bool:
 	check(counts.call(ra) - a0 == 1, "the bumping car is pushed back once (%d)" % (counts.call(ra) - a0))
 	check(counts.call(rb) - b0 == 1, "the bumped car on the other device is pushed once (%d)" % (counts.call(rb) - b0))
 
+	# Items between devices: a crate taken on A goes on B; A's oil appears on
+	# B and spins B's car there (B decides); A's rocket hits B's car once.
+	check(await _items(ra, rb) == true, "items section ran to the end")
+
 	# Finish both, then the host ends the race and both see the same results.
 	var ended := [[], []]
 	var got_end := [false, false]
@@ -254,6 +258,65 @@ func _race(url: String) -> bool:
 	ra.queue_free()
 	rb.queue_free()
 	a.leave()
+	return true
+
+
+func _put(r: Race, car: Car, s: float) -> void:
+	car.global_position = r.track.point_at(s)
+	car.rotation = r.track.tangent_at(s).angle()
+	car.track_s = r.track.wrap_s(s)
+	car.track_index = -1
+	car.velocity = Vector2.ZERO
+	car.z = r.track.height_at(s)
+	car.ground_h = car.z
+	car.vz = 0.0
+	car.airborne = false
+
+
+func _items(ra: Race, rb: Race) -> bool:
+	var K := ItemIcons.Kind
+	var A: Car = ra.my_car
+	var B: Car = rb.my_car
+	# Crate.
+	var crate_s: float = ra.track.project(ra.items.crates[1]["pos"])["s"]
+	_put(ra, A, crate_s)
+	A.global_position = ra.items.crates[1]["pos"]
+	check(await until(func() -> bool: return A.item != K.NONE, 1000), "A picks up a crate")
+	check(await until(func() -> bool: return not rb.items.crate_ready(1), 1500), "the crate A took is gone on B too")
+	# Oil, dropped by A far from both crates rows.
+	var s0 := ra.track.length * 0.5
+	_put(ra, A, s0)
+	A.item = K.NONE
+	A.give_item(K.OIL)
+	A.use_item()
+	var id: int = ra.items.slicks[-1]["id"]
+	var slick_pos: Vector2 = ra.items.slicks[-1]["pos"]
+	_put(ra, A, s0 + 400.0)   # out of the way
+	check(await until(func() -> bool: return rb.items.slicks.any(func(o: Dictionary) -> bool: return int(o["id"]) == id), 1500),
+		"A's oil slick appears on B")
+	var a_spins: int = ra.items.stats["spins"]
+	_put(rb, B, s0 - 30.0)
+	B.global_position = slick_pos
+	check(await until(func() -> bool: return B.spun_time > 0.0, 1000), "B's car spins on A's oil (decided on B)")
+	_put(rb, B, s0 + 900.0)   # off the slick
+	check(await until(func() -> bool: return int(ra.items.stats["spins"]) == a_spins + 1, 1500), "A hears about the spin once")
+	check(rb.items.stats["spins"] == 1, "B counts its own spin once (%d)" % rb.items.stats["spins"])
+	# Rocket: A behind B on the same stretch, B parked on the centre line.
+	await get_tree().create_timer(2.0).timeout   # B's grace after the spin
+	_put(rb, B, s0 + 900.0)
+	_put(ra, A, s0 + 700.0)
+	await get_tree().create_timer(0.4).timeout   # A sees B there
+	var b_spins: int = rb.items.stats["spins"]
+	A.give_item(K.ROCKET)
+	A.use_item()
+	var rid: int = ra.items.rockets[-1]["id"]
+	check(await until(func() -> bool: return rb.items.rockets.any(func(r: Dictionary) -> bool: return int(r["id"]) == rid), 1000)
+			or rb.items.stats["spins"] > b_spins, "A's rocket appears on B")
+	check(await until(func() -> bool: return B.spun_time > 0.0, 2000), "A's rocket spins B's car")
+	check(await until(func() -> bool: return ra.items.rockets.is_empty() and rb.items.rockets.is_empty(), 1500),
+		"the rocket is gone on both (A %s, B %s)" % [ra.items.rockets, rb.items.rockets])
+	check(rb.items.stats["spins"] == b_spins + 1, "the rocket hit B once (%d -> %d, blocks %d)" % [b_spins, rb.items.stats["spins"], rb.items.stats["blocks"]])
+	await get_tree().create_timer(1.5).timeout
 	return true
 
 

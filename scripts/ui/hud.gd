@@ -37,7 +37,10 @@ func _draw() -> void:
 	_origin = UIStyle.center_in(UIStyle.visible_rect(self), UIStyle.BASE_SIZE)
 	draw_set_transform(_origin)
 	_draw_badges()
+	draw_set_transform(_origin)
+	_draw_item_slots()
 	draw_set_transform(_origin + Vector2(0, _badge_rows_extra()))
+	_draw_banners()
 	_draw_clock()
 	_draw_countdown()
 	draw_set_transform(_origin)
@@ -82,6 +85,46 @@ func _draw_badges() -> void:
 				draw_circle(c, 2.0, Color("fff1a0"))
 		if car.is_boosting():
 			draw_rect(Rect2(x + 144.0, 30.0, 44.0 * car.nitro_time / car.nitro_duration, 3.0), Color("ffb347"))
+
+
+## The held item of each player on this device, in a box under their badge.
+func _draw_item_slots() -> void:
+	if race.attract_mode:
+		return
+	var w := 196.0
+	var h := 34.0
+	var gap := 8.0
+	var per_row := 4 if race.cars.size() <= 4 else 5
+	var x0 := (1280.0 - (w * per_row + gap * (per_row - 1))) * 0.5
+	var rows := 1 + (race.cars.size() - 1) / per_row
+	for car in race.cars:
+		if car.gone or not (car.is_you if race.online else car.is_human):
+			continue
+		var x := x0 + (car.car_index % per_row) * (w + gap) + w - 44.0
+		var y := 4.0 + rows * (h + 4.0) + 2.0
+		var box := Rect2(x, y, 44.0, 44.0)
+		var col := ItemIcons.accent(car.item)
+		draw_rect(box, Color(0.06, 0.05, 0.04, 0.72))
+		draw_rect(box, col if car.item != ItemIcons.Kind.NONE else Color(1, 1, 1, 0.25), false, 2.0)
+		if car.item != ItemIcons.Kind.NONE:
+			ItemIcons.draw(self, car.item, box.get_center(), 34.0)
+			if not TouchControls.touch_mode:
+				var key := "/" if not race.online and race.human_count > 1 and car.player_num == 2 else "E"
+				_draw_string_outlined(key, Vector2(x + 38.0, y + 41.0), 12, Color(1, 1, 1, 0.85), HORIZONTAL_ALIGNMENT_CENTER)
+
+
+## Short item messages ("ROCKET HIT!", "BLOCKED!") for the players here.
+func _draw_banners() -> void:
+	if race.items == null:
+		return
+	var y := 128.0
+	for b in race.items.banners:
+		var left := float(b["until"]) - race.race_time
+		var col: Color = b["color"]
+		col.a = clampf(left / 0.4, 0.0, 1.0)
+		var size := 30 if left < 1.45 else 34   # small pop when it appears
+		_draw_string_outlined(b["text"], Vector2(640, y), size, col, HORIZONTAL_ALIGNMENT_CENTER)
+		y += 36.0
 
 
 func _draw_clock() -> void:

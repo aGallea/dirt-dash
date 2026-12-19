@@ -9,6 +9,7 @@ signal bump_out(bytes: PackedByteArray)   ## Online: a bump for a car owned by a
 signal states_out(bytes: PackedByteArray)  ## Online: states of the cars this device simulates.
 signal finish_out(car: int, time: float)   ## Online: a car this device simulates finished.
 signal end_out                             ## Online, host only: time to end the race.
+signal item_out(bytes: PackedByteArray)    ## Online: an item event (pickup, oil, rocket, hit).
 
 enum State { COUNTDOWN, RACING, FINISHED }
 
@@ -40,6 +41,7 @@ var _send_tick: int = 0
 var _player_done: Dictionary = {}    ## Online: car_index -> race time a player's car finished.
 var _end_sent: bool = false
 
+var items: ItemWorld                 ## Crates, oil slicks and rockets.
 var _renderer: TrackRenderer
 var _overlay: TrackRenderer        ## Bridge decks + tunnel roofs, drawn above ground-level cars.
 var _skids: SkidLayer
@@ -170,6 +172,10 @@ func _build_scene(track_path: String, laps: int, attract: bool) -> void:
 	add_child(_skids)
 	_skids.setup(Vector2i(1280, 720))
 
+	items = ItemWorld.new()
+	add_child(items)
+	items.setup(self)
+
 	_car_layer = Node2D.new()
 	_car_layer.name = "Cars"
 	add_child(_car_layer)
@@ -216,6 +222,7 @@ func _spawn_car(i: int, human: bool, pnum: int, grid_pos: int) -> Car:
 	car.track_index = proj["index"]
 	car.boosted.connect(_on_car_boosted)
 	car.landed.connect(_on_car_landed)
+	car.item_used.connect(items.on_item_used)
 	car.snow_theme = track.theme == "snow"
 	car.z = track.height_at(car.track_s)
 	car.ground_h = car.z
@@ -295,6 +302,7 @@ func _simulate(dt: float) -> void:
 		car.physics_step(dt, surf)
 		_collide_walls(car)
 	_collide_cars()
+	items.step(dt)
 	for car in cars:
 		if car.gone:
 			continue
@@ -467,6 +475,7 @@ func _is_players_own(car: Car) -> bool:
 
 func finish_car(car: Car) -> void:
 	car.finished = true
+	car.item = ItemIcons.Kind.NONE
 	car.finish_time = race_time
 	finish_order.append(car)
 	var ai := AIDriver.new(0.8)
@@ -571,6 +580,10 @@ func hitstop(duration: float) -> void:
 
 func _exit_tree() -> void:
 	Engine.time_scale = 1.0
+
+
+func spawn_burst(pos: Vector2, col: Color, amount: int, spd: float, life: float) -> void:
+	_spawn_burst(pos, col, amount, spd, life)
 
 
 func _spawn_burst(pos: Vector2, col: Color, amount: int, spd: float, life: float) -> void:
@@ -730,6 +743,8 @@ func receive(bytes: PackedByteArray) -> void:
 						_player_done[id] = race_time
 		"bump":
 			apply_bump(d)
+		"item":
+			items.receive(d)
 
 
 ## A player left: their car leaves the track for everyone.

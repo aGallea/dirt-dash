@@ -36,6 +36,13 @@ var stick: Vector2 = Vector2.ZERO
 ## pushed past its edge). Only meaningful while `steering_held`.
 var stick_origin: Vector2 = Vector2.ZERO
 var nitro: bool = false
+var fire: bool = false
+## The held item, shown on the FIRE button (ItemIcons.Kind); set by PlayerInput.
+var item_kind: int = 0:
+	set(value):
+		if value != item_kind:
+			item_kind = value
+			queue_redraw()
 var steering_held: bool = false
 ## Drawn on the mute button; set by whoever owns the sound setting.
 var muted: bool = false:
@@ -74,7 +81,7 @@ func layout_rects(view: Rect2) -> Dictionary:
 		# Round buttons; the rects are their bounding squares (also the hit areas).
 		"gas": _box(Vector2(rx, top + h * 0.80), Vector2.ONE * 124.0),
 		"brake": _box(Vector2(rx, top + h * 0.585), Vector2.ONE * 92.0),
-		"fire": _box(Vector2(rx, top + h * 0.44), Vector2.ONE * 84.0),   # reserved for weapons
+		"fire": _box(Vector2(rx, top + h * 0.44), Vector2.ONE * 84.0),   # uses the held item
 		"nitro": _box(Vector2(rx, top + h * 0.30), Vector2.ONE * 92.0),
 		"menu": Rect2(view.position + Vector2(12, 12), Vector2(56, 48)),
 		"mute": Rect2(view.position + Vector2(76, 12), Vector2(56, 48)),
@@ -138,7 +145,7 @@ func _press(index: int, pos: Vector2) -> void:
 		stick_origin = pos
 		stick = Vector2.ZERO
 	else:
-		for key in ["gas", "brake", "nitro"]:
+		for key in ["gas", "brake", "nitro", "fire"]:
 			if not _owner.has(key) and (r[key] as Rect2).grow(10.0).has_point(pos):
 				_owner[key] = index
 				break
@@ -192,6 +199,7 @@ func _set_stick(pos: Vector2, steer: Rect2) -> void:
 func _update_outputs() -> void:
 	throttle = (1.0 if _owner.has("gas") else 0.0) - (1.0 if _owner.has("brake") else 0.0)
 	nitro = _owner.has("nitro")
+	fire = _owner.has("fire")
 	queue_redraw()
 
 
@@ -215,6 +223,7 @@ func _draw() -> void:
 	_draw_button(r["gas"], "GAS", _owner.has("gas"), Color("37b24d"))
 	_draw_button(r["brake"], "BRAKE", _owner.has("brake"), Color("e23b3b"))
 	_draw_button(r["nitro"], "NITRO", _owner.has("nitro"), Color("ff8a1f"))
+	_draw_fire(r["fire"])
 	_draw_menu_icon(r["menu"])
 	_draw_mute_icon(r["mute"])
 
@@ -315,6 +324,28 @@ func _flame_points(base: Vector2, s: float) -> PackedVector2Array:
 		pts.append(base + Vector2(x, -t * s * 1.25 * (0.86 if t > 0.0 else 1.0)))
 	pts.append(pts[0])
 	return pts
+
+
+## FIRE: shows the held item in its colour; dim and empty with nothing held.
+func _draw_fire(rect: Rect2) -> void:
+	var c := rect.get_center()
+	var lit := _owner.has("fire")
+	var has := item_kind != ItemIcons.Kind.NONE
+	var accent := ItemIcons.accent(item_kind)
+	var rad := rect.size.x * 0.5 * (0.94 if lit else 1.0)
+	draw_circle(c + Vector2(0, 3), rad, Color(0, 0, 0, 0.35), true, -1.0, true)
+	draw_circle(c, rad, Color(0.05, 0.05, 0.06, 0.72 if has else 0.45), true, -1.0, true)
+	if lit and has:
+		draw_circle(c, rad, Color(accent, 0.45), true, -1.0, true)
+	draw_arc(c, rad - 2.0, 0.0, TAU, 64, accent if has else Color(accent, 0.5), 4.0, true)
+	if has:
+		draw_arc(c, rad + 4.0, 0.0, TAU, 64, Color(accent, 0.3 + 0.15 * sin(Time.get_ticks_msec() / 160.0)), 3.0, true)
+		ItemIcons.draw(self, item_kind, c - Vector2(0, rad * 0.08), rad * 1.25)
+		queue_redraw()   # keep the glow pulsing
+	else:
+		var font := ThemeDB.fallback_font
+		var w := font.get_string_size("FIRE", HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
+		draw_string(font, c + Vector2(-w * 0.5, 5), "FIRE", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(1, 1, 1, 0.4))
 
 
 func _draw_small_button(rect: Rect2) -> void:

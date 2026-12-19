@@ -19,7 +19,7 @@ const ROCKET_LIFE := 4.0
 const ROCKET_RANGE := 900.0    ## How far ahead (along the track) a rocket looks for a target.
 const ROCKET_HOME := 170.0     ## Closer than this, it steers straight at its target.
 const ROCKET_TURN := 9.0       ## Max turn rate (rad/s).
-const ROCKET_HIT_R := 14.0
+const ROCKET_HIT_R := 16.0     ## Car half-length plus the rocket.
 
 const ROW_FRACTIONS := [0.3, 0.68]
 const ROW_LATERALS := [-0.55, 0.0, 0.55]
@@ -96,6 +96,23 @@ static func rocket_target(shooter: Car, cars: Array, track_len: float) -> Car:
 			continue
 		var d := (c.progress - shooter.progress) * track_len
 		if d > 0.0 and d <= ROCKET_RANGE and d < best_d:
+			best = c
+			best_d = d
+	return best
+
+
+## For a rocket with no target: the nearest car close ahead in its path
+## (within ROCKET_HOME, inside a 40-degree cone), or null.
+static func car_in_path(pos: Vector2, angle: float, cars: Array, skip_index: int) -> Car:
+	var dir := Vector2.from_angle(angle)
+	var best: Car = null
+	var best_d := ROCKET_HOME
+	for c: Car in cars:
+		if c.car_index == skip_index or c.gone:
+			continue
+		var rel := c.global_position - pos
+		var d := rel.length()
+		if d < best_d and d > 0.0 and rel.dot(dir) > d * cos(deg_to_rad(40.0)):
 			best = c
 			best_d = d
 	return best

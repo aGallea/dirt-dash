@@ -105,6 +105,25 @@ func _targets() -> bool:
 	check(ItemRules.rocket_target(me, [me, a, b, c], len) == null, "finished cars are not targets")
 	for x in [me, a, b, c, far]:
 		x.free()
+	# A rocket with no target still turns onto a car just in its path.
+	var shooter := _car(0, 0.0)
+	var ahead := _car(1, 0.0)
+	var behind := _car(2, 0.0)
+	var beside := _car(3, 0.0)
+	ahead.global_position = Vector2(100, 25)
+	behind.global_position = Vector2(-60, 0)
+	beside.global_position = Vector2(5, 60)
+	var all := [shooter, ahead, behind, beside]
+	check(ItemRules.car_in_path(Vector2.ZERO, 0.0, all, 0) == ahead, "a car just ahead and a little aside is in the path")
+	check(ItemRules.car_in_path(Vector2.ZERO, PI, all, 0) == behind, "facing the other way, the car behind is")
+	check(ItemRules.car_in_path(Vector2.ZERO, PI / 2.0, all, 3) == null, "the shooter itself is never in the path")
+	ahead.global_position = Vector2(ItemRules.ROCKET_HOME + 30.0, 0)
+	check(ItemRules.car_in_path(Vector2.ZERO, 0.0, [shooter, ahead], 0) == null, "a car far ahead isn't picked up yet")
+	ahead.gone = true
+	ahead.global_position = Vector2(50, 0)
+	check(ItemRules.car_in_path(Vector2.ZERO, 0.0, [shooter, ahead], 0) == null, "a car whose player left isn't")
+	for x in all:
+		x.free()
 	return true
 
 
@@ -143,6 +162,19 @@ func _flight() -> bool:
 			if ItemRules.rocket_hits_wall(rk, t):
 				break
 		check(closest < ItemRules.ROCKET_HIT_R, "%s: rocket catches a car 250 px ahead (closest %.1f)" % [t.name, closest])
+		# Untargeted (the leader's rocket), into the tightest corner: a car
+		# parked on the line there is still hit.
+		var bend := _tightest_bend(t)
+		var parked := _car(2, 0.0)
+		parked.global_position = t.point_at(bend)
+		var ru := {"pos": t.point_at(bend - 300.0), "angle": t.tangent_at(bend - 300.0).angle(), "s_index": -1}
+		var near := INF
+		for step in 90:
+			var seen: Car = ItemRules.car_in_path(ru["pos"], float(ru["angle"]), [parked], -1)
+			ItemRules.rocket_step(ru, seen.global_position if seen else null, t, 1.0 / 60.0, bend if seen else -1.0)
+			near = minf(near, (ru["pos"] as Vector2).distance_to(parked.global_position))
+		check(near < ItemRules.ROCKET_HIT_R, "%s: an untargeted rocket hits a car in the tightest bend (closest %.1f)" % [t.name, near])
+		parked.free()
 		target.free()
 		# Where the road crosses itself (bridge over road), a car on the other
 		# road is close in space but far along the track: no dive at it.
@@ -158,6 +190,20 @@ func _flight() -> bool:
 				hit_wall = hit_wall or ItemRules.rocket_hits_wall(rb, t)
 			check(not hit_wall, "%s: a rocket on the bridge ignores a car on the road below" % t.name)
 	return true
+
+
+## The s where the track turns hardest (away from bridges and tunnels).
+func _tightest_bend(t: TrackData) -> float:
+	var best := 0.0
+	var best_turn := -1.0
+	var k := 0.0
+	while k < t.length:
+		var turn := absf(t.turn_between(k - 30.0, 60.0))
+		if turn > best_turn and t.section_at(k) == TrackData.Section.OPEN:
+			best_turn = turn
+			best = k
+		k += 6.0
+	return best
 
 
 ## The s of the other road passing under the deck point at `s`, or -1.

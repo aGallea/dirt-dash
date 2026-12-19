@@ -470,6 +470,8 @@ func update_fx(skids: SkidLayer) -> void:
 
 func _process(delta: float) -> void:
 	_flicker += delta * 40.0
+	# Spinning out: flash.
+	self_modulate.a = 0.4 if spun_time > 0.0 and sin(_flicker * 0.6) > 0.0 else 1.0
 	queue_redraw()
 
 
@@ -527,6 +529,12 @@ func _draw() -> void:
 	draw_rect(Rect2(-7.0, -hw + 2.8, 2.0, WIDTH - 5.6), Color(0.12, 0.16, 0.22))
 	# Rear wing
 	draw_rect(Rect2(-hl - 1.0, -hw - 0.5, 2.6, WIDTH + 1.0), dark.darkened(0.3))
+	# Shield bubble (blinks in its last 1.5 s).
+	if shield_time > 0.0 and (shield_time > 1.5 or sin(_flicker * 0.5) > -0.3):
+		var pulse := 1.0 + 0.06 * sin(_flicker * 0.25)
+		draw_circle(Vector2.ZERO, 17.0 * pulse, Color(0.3, 0.7, 1.0, 0.2), true, -1.0, true)
+		draw_arc(Vector2.ZERO, 17.0 * pulse, 0.0, TAU, 32, Color(0.55, 0.85, 1.0, 0.85), 1.8, true)
+		draw_arc(Vector2.ZERO, 13.5 * pulse, PI * 1.1, PI * 1.45, 8, Color(1, 1, 1, 0.7), 1.5, true)
 	# Player marker
 	if is_human:
 		var c := Color.WHITE

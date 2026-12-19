@@ -108,6 +108,24 @@ func _run() -> void:
 	sfx.beep(440.0, 0.2)
 	check(shots.size() == 7 and shots[6][1] == shots[0][1], "the same beep reuses its clip")
 
+	# Item sounds: pickup, shield, oil splat (quiet for computer cars).
+	shots.clear()
+	sfx.item_pickup()
+	sfx.shield_up()
+	sfx.splat()
+	sfx.splat(false)
+	check(shots.size() == 4, "every item sound plays (got %d)" % shots.size())
+	for sh in shots:
+		var wav := sh[1] as AudioStreamWAV
+		check(wav != null and wav.data.size() > 1000, "%s is a rendered clip" % sh[0])
+		if wav != null:
+			var peak := 0
+			for i in range(0, wav.data.size() - 1, 2):
+				peak = maxi(peak, absi(wav.data.decode_s16(i)))
+			check(peak > 1500 and peak < 32700, "%s is audible and doesn't clip (peak %d)" % [sh[0], peak])
+	if shots.size() == 4:
+		check(shots[3][2] <= shots[2][2] - 9.0, "a computer car's oil splat is quiet")
+
 	# Impacts: recorded, louder for harder hits, and pile-ups fold into one.
 	var plays := [0]
 	sfx.impact_played.connect(func() -> void: plays[0] += 1)

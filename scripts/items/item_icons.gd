@@ -125,9 +125,8 @@ static func _oil(ci: CanvasItem, c: Vector2, s: float) -> void:
 
 ## Silver rocket with red nose and fins, a porthole and an exhaust flame,
 ## tilted up to the right.
-static func _rocket(ci: CanvasItem, c: Vector2, s: float) -> void:
+static func _rocket(ci: CanvasItem, c: Vector2, s: float, rot: float = -PI / 4.0) -> void:
 	var lw := maxf(s * 0.045, 1.5)
-	var rot := -PI / 4.0
 	var k := s / 100.0
 	# Flame (behind).
 	var flame := _xf(PackedVector2Array([Vector2(-30, -9), Vector2(-52, -4), Vector2(-44, 0), Vector2(-58, 5), Vector2(-30, 9)]), c, k, rot)
@@ -233,6 +232,28 @@ static func _nitro(ci: CanvasItem, c: Vector2, s: float) -> void:
 	_poly(ci, _xf(bolt, c + Vector2(0, -2 * k), k, 0.0), Color("ffd84a"), maxf(lw * 0.7, 1.2))
 	# Shine.
 	ci.draw_line(c + Vector2(-18, -18) * k, c + Vector2(-18, 36) * k, Color(1, 1, 1, 0.45), maxf(5.0 * k, 1.5), true)
+
+
+## A rocket in flight, pointing along `angle`.
+static func draw_rocket(ci: CanvasItem, c: Vector2, s: float, angle: float) -> void:
+	_rocket(ci, c, s, angle)
+
+
+## An oil slick on the track: a dark, wobbly puddle with a rainbow sheen.
+## `alpha` fades it out as it dries.
+static func draw_slick(ci: CanvasItem, c: Vector2, r: float, seed_value: int, alpha: float = 1.0) -> void:
+	var ph := float(seed_value % 97) * 0.37
+	var pts := PackedVector2Array()
+	for i in 28:
+		var a := TAU * i / 28.0
+		var wob := 1.0 + 0.16 * sin(a * 3.0 + ph) + 0.09 * sin(a * 5.0 + ph * 2.0)
+		pts.append(c + Vector2(cos(a), sin(a) * 0.8) * r * wob)
+	ci.draw_colored_polygon(pts, Color(0.09, 0.07, 0.12, 0.9 * alpha))
+	ci.draw_colored_polygon(_ellipse(c + Vector2(r * 0.15, r * 0.1), Vector2(r * 0.55, r * 0.4), 16), Color(0.05, 0.04, 0.07, 0.9 * alpha))
+	var sheen := [Color(1.0, 0.4, 0.8, 0.55 * alpha), Color(0.3, 0.85, 1.0, 0.55 * alpha), Color(0.5, 1.0, 0.5, 0.5 * alpha)]
+	for i in sheen.size():
+		ci.draw_arc(c + Vector2(-r * 0.1, -r * 0.05), r * (0.35 + 0.15 * i), PI * 1.1 + ph * 0.1, PI * 1.6 + ph * 0.1, 10, sheen[i], 1.6, true)
+	ci.draw_circle(c + Vector2(-r * 0.35, -r * 0.3), r * 0.12, Color(1, 1, 1, 0.5 * alpha))
 
 
 ## A mystery crate: a bevelled wooden box with a glowing "?" (spins on the

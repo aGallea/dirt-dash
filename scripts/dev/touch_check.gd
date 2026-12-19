@@ -297,6 +297,24 @@ func _driving() -> bool:
 	_touch(tc, 3, (r["nitro"] as Rect2).get_center(), true)
 	pi.update(car, null, 0.016)
 	check(car.in_nitro, "touch nitro")
+	# FIRE: the button uses the held item, and shows it.
+	car.give_item(ItemIcons.Kind.ROCKET)
+	pi.update(car, null, 0.016)
+	check(tc.item_kind == ItemIcons.Kind.ROCKET, "the FIRE button shows the held item")
+	check(not car.in_fire, "FIRE not pressed yet")
+	_touch(tc, 4, (r["fire"] as Rect2).get_center(), true)
+	pi.update(car, null, 0.016)
+	check(tc.fire and car.in_fire, "touch FIRE")
+	_touch(tc, 4, (r["fire"] as Rect2).get_center(), false)
+	pi.update(car, null, 0.016)
+	check(not car.in_fire, "FIRE released")
+	Input.action_press("p1_fire")
+	pi.update(car, null, 0.016)
+	check(car.in_fire, "keyboard FIRE (E) for player 1")
+	Input.action_release("p1_fire")
+	car.item = ItemIcons.Kind.NONE
+	pi.update(car, null, 0.016)
+	check(tc.item_kind == ItemIcons.Kind.NONE, "the FIRE button empties when the item is used")
 	tc.release_all()
 	pi.update(car, null, 0.016)
 	check(car.in_throttle == 0.0 and not car.in_nitro and car.in_steer == 0.0, "all released")
@@ -313,8 +331,10 @@ func _driving() -> bool:
 	Input.action_press("p2_up")
 	Input.action_press("p2_left")
 	Input.action_press("p2_nitro")
+	Input.action_press("p2_fire")
 	solo.update(car3, null, 0.016)
 	check(car3.in_throttle == 1.0 and car3.in_steer == -1.0 and car3.in_nitro, "1 player: arrow keys drive")
+	check(car3.in_fire, "1 player: player 2's FIRE key works too")
 	# Two players: the arrows stay player 2's.
 	var p1_two := PlayerInput.new(1, null)
 	car.in_throttle = 0.0
@@ -323,7 +343,8 @@ func _driving() -> bool:
 	Input.action_press("p1_up")
 	solo.update(car3, null, 0.016)
 	check(car3.in_throttle == 1.0, "1 player: W and Up together still full throttle")
-	for a in ["p1_up", "p2_up", "p2_left", "p2_nitro"]:
+	check(not car.in_fire, "2 players: player 2's FIRE doesn't fire player 1's item")
+	for a in ["p1_up", "p2_up", "p2_left", "p2_nitro", "p2_fire"]:
 		Input.action_release(a)
 
 	car.free()

@@ -14,6 +14,7 @@ func _init(session: NetSession, r: Race) -> void:
 	race = r
 	race.states_out.connect(_send)
 	race.bump_out.connect(_send)
+	race.item_out.connect(_send)
 	race.finish_out.connect(net.send_finish)
 	race.end_out.connect(net.send_end)
 	net.binary_received.connect(race.receive)

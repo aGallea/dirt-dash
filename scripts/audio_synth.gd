@@ -250,6 +250,20 @@ func whoosh(loud: bool = true) -> void:
 	_shot("whoosh", [["whoosh", 0.6, 0.0, 0.25, 0.0]], 0.0 if loud else CPU_WHOOSH_DB)
 
 
+## Item crate opened / nitro refilled: a quick rising two-note chime.
+func item_pickup() -> void:
+	_shot("pickup", [["chime", 0.25, 880.0, 0.16, 0.0], ["chime", 0.35, 1320.0, 0.14, 0.07]])
+
+
+func shield_up() -> void:
+	_shot("shield", [["chime", 0.5, 392.0, 0.18, 0.0], ["chime", 0.6, 587.0, 0.14, 0.1]])
+
+
+## Oil: a short wet splat (dropped or driven over).
+func splat(loud: bool = true) -> void:
+	_shot("splat", [["splat", 0.28, 0.0, 0.35, 0.0]], 0.0 if loud else CPU_WHOOSH_DB)
+
+
 ## Plays the clip for `key`, rendering it from `voices` ([kind, dur, freq,
 ## amp, delay] each) the first time.
 func _shot(key: String, voices: Array, gain_db: float = 0.0) -> void:
@@ -414,6 +428,11 @@ func _render_voice(v: Dictionary, fl: PackedFloat32Array, fr: PackedFloat32Array
 				ph -= floorf(ph)
 				var env := minf(tt / 0.005, 1.0) * exp(-tt * 5.0) * minf((dur - tt) / 0.05, 1.0)
 				s = (4.0 * absf(ph - 0.5) - 1.0) * amp * env
+			"splat":
+				# Low-passed noise burst that drops in pitch: a wet slap.
+				var e := exp(-tt * 18.0) * minf(tt / 0.003, 1.0)
+				lp += ((randf() * 2.0 - 1.0) - lp) * (0.25 * exp(-tt * 6.0) + 0.03)
+				s = lp * amp * e * 3.0
 			"whoosh":
 				# Swept-filter noise that pans across the stereo field.
 				var w := sin(PI * tt / dur)
