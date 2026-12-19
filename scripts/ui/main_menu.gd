@@ -23,8 +23,8 @@ var _help: Label
 var _ios_hint: Label
 var _panel: PanelContainer
 
-const KEYS_HELP := "P1: W A S D  drive  ·  L-Shift / Space  nitro  (1 player: arrows too)\nP2: Arrow keys  drive  ·  R-Shift / Enter  nitro\nM: mute  ·  Esc: back to menu"
-const TOUCH_HELP := "Left thumb: %s  ·  Right thumb: GAS / BRAKE / NITRO\nTop-left buttons: back to menu  ·  sound"
+const KEYS_HELP := "P1: W A S D  drive  ·  L-Shift / Space  nitro  ·  E  use item  (1 player: arrows too)\nP2: Arrow keys  drive  ·  R-Shift / Enter  nitro  ·  /  or R-Ctrl  use item\nDrive through ? crates for items  ·  M: mute  ·  Esc: back to menu"
+const TOUCH_HELP := "Left thumb: %s  ·  Right thumb: GAS / BRAKE / NITRO / FIRE\nDrive through ? crates for items, FIRE uses them  ·  Top-left: menu, sound"
 const STEER_HELP := {"stick": "push where you want to go", "wheel": "slide left / right to steer"}
 var _touch_help := false
 

@@ -10,6 +10,8 @@ home-screen icons, and a script draws those too.)
 
 Tracks have **height**: hills and jump ramps launch the cars into the air. They also have
 **bridges** that cross over the road below, **tunnels** through mountains, and **ice**.
+Spinning **?** crates on every track give a random item: an **oil slick**, a homing **rocket**,
+a **shield** or a **nitro refill**.
 
 ![Gameplay on Overpass Eight: the pack climbs onto the bridge, then hits the jumps](docs/gameplay.gif)
 
@@ -122,12 +124,12 @@ godot --headless --path . -- --demo=14 --track=0 --audio-render=/tmp/race.wav
 
 ## Controls
 
-| | Drive | Nitro |
-|---|---|---|
-| **Player 1** | `W` `A` `S` `D` | `Left Shift` or `Space` |
-| **Player 2** | Arrow keys | `Right Shift` or `Enter` |
+| | Drive | Nitro | Use item |
+|---|---|---|---|
+| **Player 1** | `W` `A` `S` `D` | `Left Shift` or `Space` | `E` |
+| **Player 2** | Arrow keys | `Right Shift` or `Enter` | `/` or `Right Ctrl` |
 
-Playing alone (1P or online), the arrow keys, `Enter` and `Right Shift` drive your car too.
+Playing alone (1P or online), player 2's keys drive your car too.
 
 * `S` / `↓` brakes, and reverses once you've stopped. Braking hard in a turn makes the rear end
   slide out.
@@ -135,6 +137,22 @@ Playing alone (1P or online), the arrow keys, `Enter` and `Right Shift` drive yo
 * Menu: **Play 1P** (vs 3 CPU), **Play 2P** (vs 2 CPU), **Track** (cycles through the tracks),
   **Laps** (3/5/7/10, default 5) and **Sound**.
 * Each car starts with 3 nitro pips and gets one back for every lap it completes.
+
+### Items
+
+Two rows of **?** crates sit on every track. Drive through one with empty hands to get an item (it
+shows under your badge, and on the phone's **FIRE** button); a taken crate comes back after 5 s.
+Leaders mostly get oil and shields, cars at the back mostly rockets and nitro.
+
+| Item | What it does |
+|---|---|
+| **Oil slick** | Dropped behind you; stays 12 s. Any car that drives over it spins out for about a second (jumping over it is safe). |
+| **Rocket** | Flies down the track and homes in on the nearest car ahead; a hit spins it out. It blows up on walls, or after 4 s. |
+| **Shield** | A bubble for 6 s that blocks one rocket or oil slick. |
+| **Nitro refill** | Fills your nitro pips. |
+
+Computer drivers use items too. Online, everyone sees the same crates, slicks and rockets; each
+device decides the hits on its own car.
 
 ### Touch (phones and tablets)
 
@@ -146,7 +164,7 @@ On a phone the game opens in the touch layout (and switches to it on any device 
     where your thumb lands and follows it if you push past its edge, so there is no middle to find.
   * **Wheel**: slide your thumb left / right from where it lands. It steers like the keyboard
     (relative to the car) and straightens when you let go.
-* **Right thumb:** **GAS**, **BRAKE** (hold to reverse) and **NITRO**. Steer and accelerate at the same
+* **Right thumb:** **GAS**, **BRAKE** (hold to reverse), **NITRO** and **FIRE** (uses the item it shows). Steer and accelerate at the same
   time; a thumb that slides off a button keeps it pressed until you lift it.
 * Top left: **◀** back to the menu, and the speaker button to mute.
 * Touch play is single-player (Play 2P is hidden on phones). The Controls and Sound choices are saved
@@ -234,7 +252,9 @@ scripts/ main.gd         menu (with an attract-mode race behind it) -> race -> r
                          ramps, mud/sand/ice, curbs, barriers) and overlay (bridge decks, tunnel roofs)
          skid_layer.gd   persistent skid marks in a SubViewport that is never cleared
          audio_synth.gd  sound: recorded engines (geared pitch), skid and impacts; synthesized beeps,
-                         chime and whoosh
+                         chimes, whoosh and oil splat
+         items/          item_icons.gd (drawn item art), item_rules.gd (odds, crate spots, rocket
+                         flight), item_world.gd (crates, oil slicks, rockets in a race)
          net/            online: net_session.gd (room connection), race_link.gd (race <-> session),
                          net_codec.gd (binary messages), clock_sync.gd, snapshot_buffer.gd, bump_book.gd
          game_config.gd  track list, car colours, lap options
@@ -245,6 +265,7 @@ scripts/ main.gd         menu (with an attract-mode race behind it) -> race -> r
          dev/make_icons.gd   draws icons/ (home-screen and window icons)
          dev/audio_check.gd  sound checks
          dev/net_check.gd    online messages, clock and smoothing checks
+         dev/items_check.gd  item rules, crate spots, rocket flight, item messages
          dev/online_check.gd game clients racing through a relay (see server/README.md)
 assets/audio/            engine, skid and impact recordings (CC0, credits in its README)
 server/                  online rooms relay (Cloudflare Worker + Durable Object)

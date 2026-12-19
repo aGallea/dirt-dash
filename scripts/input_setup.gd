@@ -9,11 +9,13 @@ static func setup() -> void:
 	_bind("p1_left", [KEY_A])
 	_bind("p1_right", [KEY_D])
 	_bind("p1_nitro", [KEY_SPACE], [[KEY_SHIFT, KEY_LOCATION_LEFT]])
+	_bind("p1_fire", [KEY_E])
 	_bind("p2_up", [KEY_UP])
 	_bind("p2_down", [KEY_DOWN])
 	_bind("p2_left", [KEY_LEFT])
 	_bind("p2_right", [KEY_RIGHT])
 	_bind("p2_nitro", [KEY_ENTER, KEY_KP_ENTER], [[KEY_SHIFT, KEY_LOCATION_RIGHT]])
+	_bind("p2_fire", [KEY_SLASH], [[KEY_CTRL, KEY_LOCATION_RIGHT]])
 	_bind("toggle_mute", [KEY_M])
 	_bind("back_to_menu", [KEY_ESCAPE])
 

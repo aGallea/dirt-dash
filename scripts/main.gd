@@ -734,6 +734,245 @@ func _check_solo_keys() -> bool:
 	return fails.is_empty()
 
 
+## Items in a real race: crates give items and come back, oil and rockets
+## spin cars out, a shield blocks, and online item events go out and come in.
+func _check_items() -> bool:
+	var fails: Array[String] = []
+	var K := ItemIcons.Kind
+	var dt := 1.0 / 60.0
+	_new_race(1, 1, false)
+	race._set_countdown(3.0)
+	var w: ItemWorld = race.items
+	var t := race.track
+	if w.crates.size() != 6:
+		fails.append("crates on the track: %d, want 6" % w.crates.size())
+	var a := race.cars[0]
+	var b := race.cars[1]
+	# Puts a car on the centre line at s, as the race would after a step.
+	var place := func(c: Car, s: float) -> void:
+		c.global_position = t.point_at(s)
+		c.rotation = t.tangent_at(s).angle()
+		c.track_s = t.wrap_s(s)
+		c.track_index = -1
+		c.z = t.height_at(s)
+		c.ground_h = c.z
+	var run := func(frames: int) -> void:
+		for k in frames:
+			race.race_time += dt
+			w.step(dt)
+	for c in race.cars:   # park everyone out of the way
+		c.global_position = Vector2(-5000, -5000) + Vector2(c.car_index * 100, 0)
+	# Pickup.
+	a.global_position = w.crates[0]["pos"]
+	w.step(dt)
+	if a.item == K.NONE:
+		fails.append("driving through a crate gives no item")
+	if w.crate_ready(0):
+		fails.append("a taken crate stays on the track")
+	b.global_position = w.crates[0]["pos"]
+	w.step(dt)
+	if b.item != K.NONE:
+		fails.append("a taken crate still gave an item")
+	b.global_position = Vector2(-4000, -4000)
+	race.race_time += ItemRules.CRATE_RESPAWN + 0.1
+	w.step(dt)
+	if not w.crate_ready(0):
+		fails.append("a taken crate doesn't come back")
+	# Oil: dropped behind, spins the next car.
+	var s0 := t.length * 0.5
+	a.global_position = t.point_at(s0)
+	a.rotation = t.tangent_at(s0).angle()
+	a.item = K.NONE
+	a.give_item(K.OIL)
+	a.use_item()
+	if w.slicks.size() != 1:
+		fails.append("oil drops no slick")
+	elif (w.slicks[0]["pos"] as Vector2).distance_to(a.global_position + a.forward() * -30.0) > 15.0:
+		fails.append("the slick isn't behind the car")
+	else:
+		b.global_position = w.slicks[0]["pos"]
+		b.velocity = b.forward() * 200.0
+		w.step(dt)
+		if b.spun_time <= 0.0:
+			fails.append("driving over oil doesn't spin the car")
+	# A slick on a bridge deck doesn't touch the road underneath.
+	race.race_time += ItemRules.OIL_LIFE + 1.0
+	w.step(dt)
+	b.spun_time = 0.0
+	b._immune_time = 0.0
+	place.call(b, s0 + 300.0)
+	w._add_slick(500, b.global_position, b.z + 40.0)
+	w.step(dt)
+	if b.spun_time > 0.0:
+		fails.append("oil on a deck above spins a car on the road below")
+	# Rocket: chases the car ahead and spins it.
+	race.race_time += ItemRules.OIL_LIFE + 1.0
+	w.step(dt)
+	if not w.slicks.is_empty():
+		fails.append("oil slicks don't dry up")
+	b.spun_time = 0.0
+	b._immune_time = 0.0
+	place.call(a, s0)
+	place.call(b, s0 + 200.0)
+	a.progress = 1.0 + s0 / t.length
+	b.progress = 1.0 + (s0 + 200.0) / t.length
+	a.give_item(K.ROCKET)
+	a.use_item()
+	if w.rockets.size() != 1 or int(w.rockets[0]["target"]) != b.car_index:
+		fails.append("the rocket doesn't chase the car ahead")
+	run.call(90)
+	if b.spun_time <= 0.0 or not w.rockets.is_empty():
+		fails.append("the rocket doesn't hit the car ahead")
+	# Shield blocks a rocket.
+	b.spun_time = 0.0
+	b._immune_time = 0.0
+	b.give_item(K.SHIELD)
+	b.use_item()
+	a.give_item(K.ROCKET)
+	a.use_item()
+	run.call(90)
+	if b.spun_time > 0.0 or b.shield_time > 0.0:
+		fails.append("a shield doesn't block a rocket (spun %.2f, shield %.2f)" % [b.spun_time, b.shield_time])
+	# The leader's rocket flies down the track and expires.
+	b.shield_time = 0.0
+	place.call(a, s0 + 600.0)
+	a.progress = 1.0 + (s0 + 600.0) / t.length
+	a.give_item(K.ROCKET)
+	a.use_item()
+	run.call(int(ItemRules.ROCKET_LIFE * 60.0) + 10)
+	if not w.rockets.is_empty():
+		fails.append("a rocket with no target never goes away")
+	# A finished car drops its item.
+	a.give_item(K.ROCKET)
+	race.finish_car(a)
+	if a.item != K.NONE:
+		fails.append("a finished car keeps its item")
+
+	# Online: our item events go out; others' come in.
+	_unlink_race()
+	race.queue_free()
+	remove_child(race)
+	race = RaceScene.instantiate()
+	add_child(race)
+	race.setup_online(GameConfig.TRACKS[track_index], 2,
+			[{"car": 0, "pid": "me", "name": "Me"}, {"car": 1, "pid": "them", "name": "Them"}], "me", true, 1, _touch)
+	race._set_countdown(3.0)
+	w = race.items
+	var sent: Array = []
+	race.item_out.connect(func(bytes: PackedByteArray) -> void: sent.append(NetCodec.decode(bytes)))
+	var me := race.my_car
+	me.global_position = w.crates[2]["pos"]
+	w.step(dt)
+	if sent.is_empty() or sent[-1].get("event") != NetCodec.ITEM_PICKUP or int(sent[-1].get("a")) != 2:
+		fails.append("online: a pickup isn't sent")
+	me.item = K.NONE
+	me.give_item(K.OIL)
+	me.use_item()
+	if sent.is_empty() or sent[-1].get("event") != NetCodec.ITEM_OIL:
+		fails.append("online: dropping oil isn't sent")
+	race.receive(NetCodec.encode_item(NetCodec.ITEM_PICKUP, 1, 4, 0, Vector2.ZERO, 0.0, race.race_ms()))
+	if w.crate_ready(4):
+		fails.append("online: a crate taken on another device stays")
+	race.receive(NetCodec.encode_item(NetCodec.ITEM_OIL, 1, 0, 2049, Vector2(300, 300), 0.0, race.race_ms()))
+	if w.slicks.filter(func(o: Dictionary) -> bool: return int(o["id"]) == 2049).is_empty():
+		fails.append("online: another device's oil doesn't appear")
+	var far := t.point_at(t.length * 0.5)
+	race.receive(NetCodec.encode_item(NetCodec.ITEM_ROCKET, 1, 255, 2050, far, t.tangent_at(t.length * 0.5).angle(), race.race_ms()))
+	if w.rockets.filter(func(r: Dictionary) -> bool: return int(r["id"]) == 2050).is_empty():
+		fails.append("online: another device's rocket doesn't appear")
+	race.receive(NetCodec.encode_item(NetCodec.ITEM_HIT, 1, 1, 2050, far, 0.0, race.race_ms()))
+	if not w.rockets.filter(func(r: Dictionary) -> bool: return int(r["id"]) == 2050).is_empty():
+		fails.append("online: a rocket that hit on another device keeps flying")
+	# A remote car is never spun here: its own device decides.
+	var them := race.cars[1]
+	race.receive(NetCodec.encode_item(NetCodec.ITEM_OIL, 1, 0, 2051, them.global_position, 0.0, race.race_ms()))
+	w.step(dt)
+	if them.spun_time > 0.0 and them.local == false and sent.filter(func(e: Dictionary) -> bool: return e.get("event") == NetCodec.ITEM_HIT).size() > 0:
+		fails.append("online: this device decided a hit on someone else's car")
+	# Our car on oil: hit decided here and sent.
+	me.global_position = Vector2(300, 300)
+	w.step(dt)
+	if me.spun_time <= 0.0 or sent.is_empty() or sent[-1].get("event") != NetCodec.ITEM_HIT:
+		fails.append("online: our car hit by oil isn't spun or isn't sent")
+	for f in fails:
+		print("[autotest]   FAIL ", f)
+	print("[autotest] items: ", "ok" if fails.is_empty() else "FAIL")
+	return fails.is_empty()
+
+
+## Computer drivers use items sensibly: a rocket at a car ahead, oil with a
+## car close behind, a shield against an incoming rocket, nitro when out.
+func _check_ai_items() -> bool:
+	var fails: Array[String] = []
+	var K := ItemIcons.Kind
+	var dt := 1.0 / 60.0
+	_new_race(0, 1, false)
+	race._set_countdown(3.0)
+	var t := race.track
+	var s0 := t.length * 0.5
+	var cars := race.cars
+	for c in cars:
+		c.global_position = Vector2(-5000, -5000) + Vector2(c.car_index * 100, 0)
+		c.progress = 0.0
+	var me := cars[0]
+	var ai: AIDriver = me.driver
+	me.global_position = t.point_at(s0)
+	me.rotation = t.tangent_at(s0).angle()
+	me.progress = 1.0 + s0 / t.length
+	var fires := func(seconds: float) -> bool:
+		for k in int(seconds * 60.0):
+			ai.update(me, race, dt)
+			if me.in_fire:
+				return true
+		return false
+	var reset := func(kind: int) -> void:
+		me.item = K.NONE
+		me.give_item(kind)
+		me.in_fire = false
+		ai.update(me, race, dt)
+	# Rocket: holds it with nobody ahead, fires with a car just ahead.
+	reset.call(K.ROCKET)
+	if fires.call(1.5):
+		fails.append("fired a rocket with nobody to hit")
+	cars[1].progress = me.progress + 250.0 / t.length
+	if not fires.call(1.5):
+		fails.append("kept a rocket with a car 250 px ahead")
+	cars[1].progress = 0.0
+	# Oil: drops it with a car right behind.
+	reset.call(K.OIL)
+	if fires.call(1.0):
+		fails.append("dropped oil with nobody behind")
+	cars[2].progress = me.progress - 80.0 / t.length
+	if not fires.call(1.5):
+		fails.append("kept oil with a car right behind")
+	cars[2].progress = 0.0
+	# Shield: up when a rocket is coming.
+	reset.call(K.SHIELD)
+	if fires.call(1.0):
+		fails.append("raised a shield with no rocket coming")
+	race.items.rockets.append({"id": 9, "car": 3, "target": me.car_index, "pos": me.global_position - me.forward() * 150.0,
+		"angle": me.rotation, "s_index": -1, "s": s0 - 150.0, "until": race.race_time + 3.0, "puff": 0.0})
+	if not fires.call(1.0):
+		fails.append("no shield against an incoming rocket")
+	race.items.rockets.clear()
+	# Nitro refill when the pips are gone.
+	reset.call(K.NITRO)
+	me.nitro_pips = me.nitro_max_pips
+	if fires.call(1.0):
+		fails.append("used a nitro refill with full pips")
+	me.nitro_pips = 0
+	if not fires.call(1.5):
+		fails.append("kept a nitro refill with no pips left")
+	# Nothing is held forever.
+	reset.call(K.OIL)
+	if not fires.call(20.0):
+		fails.append("held an item for 20 s")
+	for f in fails:
+		print("[autotest]   FAIL ", f)
+	print("[autotest] computer items: ", "ok" if fails.is_empty() else "FAIL")
+	return fails.is_empty()
+
+
 func _run_autotest() -> void:
 	var ok := _check_web_update_path()
 	ok = _check_online_roster() and ok
@@ -743,6 +982,8 @@ func _run_autotest() -> void:
 	ok = _check_solo_keys() and ok
 	ok = _check_boost_sound() and ok
 	ok = _check_room_link() and ok
+	ok = _check_items() and ok
+	ok = _check_ai_items() and ok
 	_menu.visible = false
 	for i in GameConfig.TRACKS.size():
 		track_index = i
@@ -763,6 +1004,12 @@ func _run_autotest() -> void:
 			jumps += c.jumps
 		print("[autotest] %s: race_time=%.1fs (%d ms wall) jumps=%d max_air=%.0fpx deck_frames=%d tunnel_frames=%d" % [
 			race.track.name, race.race_time, Time.get_ticks_msec() - t0, jumps, max_air, deck_frames, tunnel_frames])
+		var st: Dictionary = race.items.stats
+		print("   items: %d pickups, %d rockets, %d slicks, %d spin-outs, %d blocked" % [
+			st["pickups"], st["rockets"], st["slicks"], st["spins"], st["blocks"]])
+		if st["pickups"] < 4 or st["rockets"] + st["slicks"] == 0:
+			print("   FAIL: computer cars hardly used items")
+			ok = false
 		if not race.track.ramps.is_empty() and jumps == 0:
 			print("   FAIL: no car ever left the ground on a track with ramps")
 			ok = false

@@ -19,6 +19,7 @@ func update(car: Car, _race: Node, dt: float) -> void:
 	var throttle := _axis("up", "down")
 	var steer := _axis("right", "left")
 	var nitro := _held("nitro")
+	var fire := _held("fire")
 	if touch != null:
 		throttle = clampf(throttle + touch.throttle, -1.0, 1.0)
 		if steer == 0.0:
@@ -27,9 +28,12 @@ func update(car: Car, _race: Node, dt: float) -> void:
 			else:
 				steer = TouchSteer.ease_wheel(car.in_steer, TouchSteer.wheel_steer(touch.wheel_swept), dt)
 		nitro = nitro or touch.nitro
+		fire = fire or touch.fire
+		touch.item_kind = car.item
 	car.in_throttle = throttle
 	car.in_steer = steer
 	car.in_nitro = nitro
+	car.in_fire = fire
 
 
 func _strength(action: String) -> float:

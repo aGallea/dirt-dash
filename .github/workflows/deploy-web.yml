@@ -72,6 +72,11 @@ jobs:
           ~/godot/godot --headless --path . -s res://scripts/dev/net_check.gd | tee net_check.log
           grep -q '\[net_check\] PASS' net_check.log
 
+      - name: Items check
+        run: |
+          ~/godot/godot --headless --path . -s res://scripts/dev/items_check.gd | tee items_check.log
+          grep -q '\[items_check\] PASS' items_check.log
+
       - uses: actions/setup-node@v4
         with:
           node-version: 24

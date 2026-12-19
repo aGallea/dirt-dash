@@ -11,6 +11,7 @@ extends Node2D
 
 signal boosted(car: Car)
 signal landed(car: Car, impact: float)
+signal item_used(car: Car, kind: int)   ## FIRE used the held item (ItemIcons.Kind).
 
 # --- Tunables (edit in the Inspector on scenes/Car.tscn, or here) ----------
 @export_group("Engine")
@@ -75,6 +76,15 @@ var gone: bool = false           ## Its player left mid-race: hidden and ignored
 var in_throttle: float = 0.0     ## -1 (brake/reverse) .. 1
 var in_steer: float = 0.0        ## -1 (left) .. 1 (right)
 var in_nitro: bool = false
+var in_fire: bool = false        ## Use the held item (edge triggered).
+
+# --- Items ---------------------------------------------------------------------
+var item: int = ItemIcons.Kind.NONE   ## Held item.
+var shield_time: float = 0.0     ## Shield up while > 0: blocks one hit.
+var spun_time: float = 0.0       ## Spinning out (no control) while > 0.
+var _immune_time: float = 0.0    ## Can't be hit again while > 0.
+var _spin_dir: float = 1.0
+var _fire_was_held: bool = false
 
 # --- Simulation state --------------------------------------------------------
 var velocity: Vector2 = Vector2.ZERO
@@ -207,6 +217,54 @@ func try_nitro() -> bool:
 	return true
 
 
+## Takes `kind` into empty hands; false if already holding something.
+func give_item(kind: int) -> bool:
+	if item != ItemIcons.Kind.NONE or kind == ItemIcons.Kind.NONE:
+		return false
+	item = kind
+	return true
+
+
+## Uses the held item. Nitro and shield act on the car; the race spawns
+## rockets and oil from `item_used`.
+func use_item() -> void:
+	var kind := item
+	if kind == ItemIcons.Kind.NONE:
+		return
+	item = ItemIcons.Kind.NONE
+	match kind:
+		ItemIcons.Kind.NITRO:
+			nitro_pips = nitro_max_pips
+		ItemIcons.Kind.SHIELD:
+			shield_time = ItemRules.SHIELD_TIME
+	item_used.emit(self, kind)
+
+
+## A rocket or oil slick hit this car: "blocked" (the shield took it),
+## "spun" (spinning out) or "immune" (already spinning, or just recovered).
+func take_hit() -> String:
+	if spun_time > 0.0 or _immune_time > 0.0:
+		return "immune"
+	if shield_time > 0.0:
+		shield_time = 0.0
+		_immune_time = ItemRules.IMMUNE_AFTER
+		return "blocked"
+	spun_time = ItemRules.SPIN_TIME
+	_immune_time = ItemRules.SPIN_TIME + ItemRules.IMMUNE_AFTER
+	_spin_dir = -1.0 if in_steer > 0.0 else 1.0
+	velocity *= 0.35
+	nitro_time = 0.0
+	return "spun"
+
+
+func _item_timers(dt: float) -> void:
+	shield_time = maxf(0.0, shield_time - dt)
+	_immune_time = maxf(0.0, _immune_time - dt)
+	if spun_time > 0.0:
+		rotation += _spin_dir * ItemRules.SPIN_RATE * (spun_time / ItemRules.SPIN_TIME) * dt
+		spun_time = maxf(0.0, spun_time - dt)
+
+
 func on_lap_completed() -> void:
 	nitro_pips = mini(nitro_max_pips, nitro_pips + nitro_recharge_per_lap)
 
@@ -214,8 +272,13 @@ func on_lap_completed() -> void:
 ## One simulation step. `surf` comes from the track lookup done by the race.
 func physics_step(dt: float, surf: int) -> void:
 	surface = surf
-	var throttle := 0.0 if controls_locked else in_throttle
-	var steer := 0.0 if controls_locked else in_steer
+	var no_control := controls_locked or spun_time > 0.0
+	var throttle := 0.0 if no_control else in_throttle
+	var steer := 0.0 if no_control else in_steer
+	if in_fire and not _fire_was_held and not controls_locked:
+		use_item()
+	_fire_was_held = in_fire
+	_item_timers(dt)
 
 	# Nitro is edge triggered so holding the key fires a single boost.
 	if in_nitro and not _nitro_was_held:
@@ -407,6 +470,8 @@ func update_fx(skids: SkidLayer) -> void:
 
 func _process(delta: float) -> void:
 	_flicker += delta * 40.0
+	# Spinning out: flash.
+	self_modulate.a = 0.4 if spun_time > 0.0 and sin(_flicker * 0.6) > 0.0 else 1.0
 	queue_redraw()
 
 
@@ -464,6 +529,12 @@ func _draw() -> void:
 	draw_rect(Rect2(-7.0, -hw + 2.8, 2.0, WIDTH - 5.6), Color(0.12, 0.16, 0.22))
 	# Rear wing
 	draw_rect(Rect2(-hl - 1.0, -hw - 0.5, 2.6, WIDTH + 1.0), dark.darkened(0.3))
+	# Shield bubble (blinks in its last 1.5 s).
+	if shield_time > 0.0 and (shield_time > 1.5 or sin(_flicker * 0.5) > -0.3):
+		var pulse := 1.0 + 0.06 * sin(_flicker * 0.25)
+		draw_circle(Vector2.ZERO, 17.0 * pulse, Color(0.3, 0.7, 1.0, 0.2), true, -1.0, true)
+		draw_arc(Vector2.ZERO, 17.0 * pulse, 0.0, TAU, 32, Color(0.55, 0.85, 1.0, 0.85), 1.8, true)
+		draw_arc(Vector2.ZERO, 13.5 * pulse, PI * 1.1, PI * 1.45, 8, Color(1, 1, 1, 0.7), 1.5, true)
 	# Player marker
 	if is_human:
 		var c := Color.WHITE

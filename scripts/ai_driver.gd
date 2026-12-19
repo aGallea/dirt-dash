@@ -14,6 +14,10 @@ var _reverse_time: float = 0.0
 var _nitro_cooldown: float = 3.0
 var _rng := RandomNumberGenerator.new()
 var cruise: bool = false            ## Post-finish cool-down lap at reduced pace.
+var _item_held: float = 0.0         ## Seconds the current item has been held.
+
+const ITEM_REACTION := 0.4          ## Seconds before reacting to anything with an item.
+const ITEM_GIVE_UP := 12.0          ## Use whatever is held after this long.
 
 
 func _init(p_skill: float = 0.95, seed_value: int = 0) -> void:
@@ -111,3 +115,42 @@ func update(car: Car, race: Node, dt: float) -> void:
 	car.in_throttle = throttle
 	car.in_steer = steer
 	car.in_nitro = nitro
+	car.in_fire = _wants_fire(car, race, dt)
+
+
+## When to use the held item: a rocket at a car close ahead, oil with a car
+## close behind, a shield against a rocket coming this way, nitro when the
+## pips run low. Anything is used after ITEM_GIVE_UP seconds.
+func _wants_fire(car: Car, race: Node, dt: float) -> bool:
+	if car.item == ItemIcons.Kind.NONE or cruise:
+		_item_held = 0.0
+		return false
+	_item_held += dt
+	if _item_held < ITEM_REACTION:
+		return false
+	if _item_held > ITEM_GIVE_UP:
+		return true
+	var len: float = race.track.length
+	match car.item:
+		ItemIcons.Kind.ROCKET:
+			var target := ItemRules.rocket_target(car, race.cars, len)
+			return target != null and (target.progress - car.progress) * len < 450.0
+		ItemIcons.Kind.OIL:
+			for other: Car in race.cars:
+				if other == car or other.gone or other.finished:
+					continue
+				var behind := (car.progress - other.progress) * len
+				if behind > 0.0 and behind < 160.0:
+					return true
+			return false
+		ItemIcons.Kind.SHIELD:
+			var world: ItemWorld = race.get("items")
+			if world == null:
+				return false
+			for r in world.rockets:
+				if int(r["target"]) == car.car_index and (r["pos"] as Vector2).distance_to(car.global_position) < 320.0:
+					return true
+			return false
+		ItemIcons.Kind.NITRO:
+			return car.nitro_pips <= 1 and car.nitro_time <= 0.0
+	return false
