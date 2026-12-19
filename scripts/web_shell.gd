@@ -36,3 +36,12 @@ static func is_standalone() -> bool:
 		return false
 	return bool(JavaScriptBridge.eval(
 		"matchMedia('(display-mode: fullscreen)').matches || matchMedia('(display-mode: standalone)').matches || navigator.standalone === true", true))
+
+
+## Asks the browser to look for a newer deploy now. It otherwise only looks when
+## the page is opened, so a game left open would never hear of one. A newer
+## build installs in the background and Godot's pwa_update_available fires.
+static func check_for_update() -> void:
+	if not OS.has_feature("web"):
+		return
+	JavaScriptBridge.eval("navigator.serviceWorker && navigator.serviceWorker.getRegistration().then((r) => r && r.update()).catch(() => {})", true)

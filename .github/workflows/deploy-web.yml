@@ -23,6 +23,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the whole history: the version number counts commits
 
       - name: Cache Godot + web export templates
         id: cache-godot
@@ -95,6 +97,14 @@ jobs:
         run: |
           node test/run.mjs --with "$HOME/godot/godot --headless --path .. -- --online-check=ws://localhost:8788" | tee online_check.log
           grep -q '\[online_check\] PASS' online_check.log
+
+      - name: Stamp the version (shown at the bottom of the menu)
+        run: |
+          n=$(git rev-list --count HEAD)
+          c=$(git rev-parse --short HEAD)
+          sed -i "s/^const VERSION := .*/const VERSION := \"$n\"/; s/^const COMMIT := .*/const COMMIT := \"$c\"/" scripts/build_info.gd
+          grep -q "const VERSION := \"$n\"" scripts/build_info.gd
+          echo "Version v$n ($c)"
 
       - name: Export web build
         run: |

@@ -52,7 +52,13 @@ then press Enter to start.
 **On a phone:** open the same link and hold the phone sideways. The first tap switches to fullscreen
 (Android and most browsers). On an iPhone, Safari can't make a page fullscreen, so tap **Share → Add to
 Home Screen** and launch Dirt Dash from the home screen instead: it opens fullscreen in landscape. The
-installed game caches itself for offline play and picks up new versions automatically back at the menu.
+installed game caches itself for offline play.
+
+**Versions:** the bottom right of the menu shows which build you're running, e.g. `v23 · 26d36aa`
+(the number of commits on `main` and the commit id). The game looks for a new version when it starts,
+every few minutes and whenever you return to the menu. When one has downloaded, the menu shows
+**NEW VERSION READY - TAP TO UPDATE**; it's also applied by itself when you come back to the menu
+after a race, never in the middle of one.
 
 The link works once GitHub Pages is turned on for the repo (see below). After that, every push to `main`
 rebuilds and redeploys the game through `.github/workflows/deploy-web.yml`. That workflow also runs

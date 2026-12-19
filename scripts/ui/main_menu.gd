@@ -6,6 +6,7 @@ signal play_requested(humans: int)
 signal track_changed(index: int)
 signal sound_toggled
 signal online_requested
+signal update_requested
 
 var track_index: int = 0
 var laps: int = GameConfig.DEFAULT_LAPS
@@ -23,6 +24,8 @@ var _controls_btn: Button
 var _help: Label
 var _ios_hint: Label
 var _panel: PanelContainer
+var _version: Label
+var _update_btn: Button
 
 const KEYS_HELP := "P1: W A S D  drive  ·  L-Shift / Space  nitro  ·  E  use item  (1 player: arrows too)\nP2: Arrow keys  drive  ·  R-Shift / Enter  nitro  ·  /  or R-Ctrl  use item\nDrive through ? crates for items  ·  M: mute  ·  Esc: back to menu"
 const TOUCH_HELP := "Left thumb: %s  ·  Right thumb: GAS / BRAKE / NITRO / FIRE\nDrive through ? crates for items, FIRE uses them  ·  Top-left: menu, sound"
@@ -87,6 +90,13 @@ func _ready() -> void:
 	_ios_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_ios_hint.visible = WebShell.is_ios() and not WebShell.is_standalone()
 	box.add_child(_ios_hint)
+	# A newer version is ready: offer it here rather than reload unasked.
+	_update_btn = _button(box, "NEW VERSION READY  -  TAP TO UPDATE", func() -> void: update_requested.emit())
+	_update_btn.add_theme_color_override("font_color", Color("ffd84a"))
+	_update_btn.visible = false
+	_version = UIStyle.label(BuildInfo.label(), 11, Color("8a7a60"))
+	_version.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	box.add_child(_version)
 	_panel = panel
 	_refresh()
 	# Centre after layout, and again whenever the window changes shape.
@@ -94,6 +104,14 @@ func _ready() -> void:
 	await get_tree().process_frame
 	_recentre()
 	grab()
+
+
+func show_update(on: bool) -> void:
+	if _update_btn.visible == on:
+		return
+	_update_btn.visible = on
+	_panel.reset_size()
+	_recentre.call_deferred()
 
 
 ## ONLINE appears only when the game knows where the relay is.
@@ -146,7 +164,7 @@ func _cycle_controls() -> void:
 ## Phones: bigger buttons, touch help, and no 2-player (one screen, one player).
 func apply_touch_mode() -> void:
 	_play2.visible = false
-	for b in [_play1, _online_btn, _track_btn, _laps_btn, _controls_btn, _sound_btn]:
+	for b in [_play1, _online_btn, _track_btn, _laps_btn, _controls_btn, _sound_btn, _update_btn]:
 		b.custom_minimum_size.y = 56.0
 		b.add_theme_font_size_override("font_size", 22)
 	_touch_help = true
