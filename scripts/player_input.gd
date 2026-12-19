@@ -1,21 +1,24 @@
 class_name PlayerInput
 extends RefCounted
 ## Reads keyboard actions (registered by InputSetup), plus the on-screen touch
-## controls for player 1, into a car's inputs.
+## controls for player 1, into a car's inputs. With one player on the
+## keyboard (`solo`), player 2's keys (arrows, Enter) drive the same car.
 
 var prefix: String
 var touch: TouchControls
+var solo: bool
 
 
-func _init(player_num: int, touch_controls: TouchControls = null) -> void:
+func _init(player_num: int, touch_controls: TouchControls = null, solo_player: bool = false) -> void:
 	prefix = "p%d_" % player_num
 	touch = touch_controls
+	solo = solo_player
 
 
 func update(car: Car, _race: Node, dt: float) -> void:
-	var throttle := Input.get_action_strength(prefix + "up") - Input.get_action_strength(prefix + "down")
-	var steer := Input.get_action_strength(prefix + "right") - Input.get_action_strength(prefix + "left")
-	var nitro := Input.is_action_pressed(prefix + "nitro")
+	var throttle := _axis("up", "down")
+	var steer := _axis("right", "left")
+	var nitro := _held("nitro")
 	if touch != null:
 		throttle = clampf(throttle + touch.throttle, -1.0, 1.0)
 		if steer == 0.0:
@@ -27,3 +30,18 @@ func update(car: Car, _race: Node, dt: float) -> void:
 	car.in_throttle = throttle
 	car.in_steer = steer
 	car.in_nitro = nitro
+
+
+func _strength(action: String) -> float:
+	var v := Input.get_action_strength(prefix + action)
+	if solo:
+		v = maxf(v, Input.get_action_strength("p2_" + action))
+	return v
+
+
+func _axis(positive: String, negative: String) -> float:
+	return _strength(positive) - _strength(negative)
+
+
+func _held(action: String) -> bool:
+	return _strength(action) > 0.0

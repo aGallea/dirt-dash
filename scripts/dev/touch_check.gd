@@ -267,8 +267,29 @@ func _driving() -> bool:
 	var car2 := Car.new()
 	p2.update(car2, null, 0.016)
 	check(car2.in_throttle == 0.0, "P2 unaffected")
+
+	# One player: the arrow keys (and Enter / right Shift) drive too.
+	var solo := PlayerInput.new(1, null, true)
+	var car3 := Car.new()
+	Input.action_press("p2_up")
+	Input.action_press("p2_left")
+	Input.action_press("p2_nitro")
+	solo.update(car3, null, 0.016)
+	check(car3.in_throttle == 1.0 and car3.in_steer == -1.0 and car3.in_nitro, "1 player: arrow keys drive")
+	# Two players: the arrows stay player 2's.
+	var p1_two := PlayerInput.new(1, null)
+	car.in_throttle = 0.0
+	p1_two.update(car, null, 0.016)
+	check(car.in_throttle == 0.0 and car.in_steer == 0.0 and not car.in_nitro, "2 players: arrows don't move player 1")
+	Input.action_press("p1_up")
+	solo.update(car3, null, 0.016)
+	check(car3.in_throttle == 1.0, "1 player: W and Up together still full throttle")
+	for a in ["p1_up", "p2_up", "p2_left", "p2_nitro"]:
+		Input.action_release(a)
+
 	car.free()
 	car2.free()
+	car3.free()
 	tc.queue_free()
 	return true
 

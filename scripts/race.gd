@@ -64,7 +64,7 @@ func setup(track_path: String, humans: int, laps: int, attract: bool = false, to
 		var human := i < humans
 		var car := _spawn_car(i, human, i + 1 if human else 0, 3 - i if humans > 0 else i)
 		if human:
-			car.driver = PlayerInput.new(i + 1, touch if i == 0 else null)
+			car.driver = PlayerInput.new(i + 1, touch if i == 0 else null, humans == 1)
 		else:
 			car.driver = AIDriver.new(rng.randf_range(0.86, 0.98) if not attract else rng.randf_range(0.9, 0.98), rng.randi())
 	_update_standings()
@@ -91,7 +91,7 @@ func setup_online(track_path: String, laps: int, grid: Array, my_pid: String, is
 		if pid != "":
 			human_count += 1
 		if mine:
-			car.driver = PlayerInput.new(1, touch)
+			car.driver = PlayerInput.new(1, touch, true)
 			my_car = car
 		elif pid == "" and is_host:
 			car.driver = make_online_ai(seed_value, i)

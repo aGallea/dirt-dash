@@ -23,7 +23,7 @@ var _help: Label
 var _ios_hint: Label
 var _panel: PanelContainer
 
-const KEYS_HELP := "P1: W A S D  drive  ·  L-Shift / Space  nitro\nP2: Arrow keys  drive  ·  R-Shift / Enter  nitro\nM: mute  ·  Esc: back to menu"
+const KEYS_HELP := "P1: W A S D  drive  ·  L-Shift / Space  nitro  (1 player: arrows too)\nP2: Arrow keys  drive  ·  R-Shift / Enter  nitro\nM: mute  ·  Esc: back to menu"
 const TOUCH_HELP := "Left thumb: slide left / right to steer  ·  Right thumb: GAS / BRAKE / NITRO\nTop-left buttons: back to menu  ·  sound"
 
 
