@@ -1,20 +1,23 @@
 extends Node
 ## Game audio (autoload "Sfx").
 ##
-## Recorded sounds (CC0, assets/audio, see assets/audio/README.md), each on a
-## native player:
-##  * one engine per voiced car: a recorded engine loop whose pitch follows a
-##    small gearbox (drops on upshifts), on its own bus with a low-pass (muffled
-##    off the throttle, open on it) and a panner (the car's screen position)
+## Every sound is a clip on a plain AudioStreamPlayer, so web builds play them
+## as browser samples (Web Audio). Mixing in Godot on the game thread
+## ("Stream" playback) crackled on phones whenever a frame ran late, and
+## samples can't use bus effects or live generators, so there are none:
+##  * one engine per voiced car: a recorded engine loop (pre-filtered to drop
+##    its fizz) whose pitch follows a small gearbox and whose volume follows
+##    the throttle
 ##  * a tyre skid loop that follows how much the cars slide
 ##  * impacts for bumps and crashes, louder for harder hits
-## Synthesized one-shots (countdown beeps, lap chime, nitro whoosh) are mixed in
-## software into a stereo AudioStreamGenerator with a light echo and a limiter.
+##  * synthesized one-shots (countdown beeps, lap chime, finish fanfare, nitro
+##    whoosh), rendered once into clips with a light echo
 ##
 ## Continuous parameters are smoothed every frame, so gear changes and frame
 ## hiccups never jump.
 
 signal impact_played
+signal oneshot_played(kind: String, player: AudioStreamPlayer)
 
 const MIX_RATE := 22050.0
 const MAX_ENGINES := 4
@@ -24,13 +27,10 @@ const IMPACT := preload("res://assets/audio/impact.ogg")
 ## Engine loudness for your car; computer cars are ENGINE_CPU of that.
 const ENGINE_DB := -7.0
 const ENGINE_CPU := 0.3
-## Low-pass cutoff off the throttle .. fully on it (Hz). Above ~3 kHz the
-## recording is fizz: opening to 8 kHz made pressing gas sound cluttered.
-const CUTOFF_OFF := 1300.0
-const CUTOFF_ON := 2800.0
-## Computer engines open only this much of the way on the gas, so they stay
-## dark behind yours instead of stacking up hiss.
-const CPU_BRIGHT := 0.3
+## One-shot clips: level, and a computer car's nitro whoosh relative to yours.
+const ONESHOT_DB := -6.0
+const CPU_WHOOSH_DB := -11.0
+const ONESHOT_VOICES := 6
 const SKID_DB := -9.0
 const IMPACT_DB := -3.0
 ## Hits closer together than this fold into one impact (scrapes report every frame).
@@ -55,22 +55,17 @@ var capturing := false
 var capture := PackedVector2Array()
 var _cap_frac := 0.0
 
-var _player: AudioStreamPlayer
-var _playback: AudioStreamGeneratorPlayback
+var _shots: Array[AudioStreamPlayer] = []
+var _next_shot := 0
+var _clips := {}   # key -> AudioStreamWAV, rendered on first use
 
 # Engine targets (written by set_engine) and per-sample state, one slot per car.
 var _gear := PackedInt32Array()
 var _t_pitch := PackedFloat32Array()
 var _t_vol := PackedFloat32Array()
-var _t_load := PackedFloat32Array()
-var _t_pan := PackedFloat32Array()
 var _pitch := PackedFloat32Array()
 var _vol := PackedFloat32Array()
-var _load := PackedFloat32Array()
-var _pan := PackedFloat32Array()
 var _engines: Array[AudioStreamPlayer] = []
-var _lowpass: Array[AudioEffectLowPassFilter] = []
-var _panner: Array[AudioEffectPanner] = []
 
 var _skid: AudioStreamPlayer
 var _skid_level: float = 0.0
@@ -88,18 +83,12 @@ var _lim_gain: float = 1.0
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
-	var gen := AudioStreamGenerator.new()
-	gen.mix_rate = MIX_RATE
-	gen.buffer_length = 0.12
-	_player = AudioStreamPlayer.new()
-	_player.stream = gen
-	_player.volume_db = -4.0
-	# Web exports default to "sample" playback, which cannot play a generator.
-	_player.playback_type = AudioServer.PLAYBACK_TYPE_STREAM
-	add_child(_player)
-	_player.play()
-	_playback = _player.get_stream_playback() as AudioStreamGeneratorPlayback
 	_make_recorded_players()
+	for i in ONESHOT_VOICES:
+		var p := AudioStreamPlayer.new()
+		p.name = "Shot%d" % i
+		add_child(p)
+		_shots.append(p)
 
 
 func _make_recorded_players() -> void:
@@ -107,22 +96,9 @@ func _make_recorded_players() -> void:
 	loop.loop = true
 	var length := loop.get_length()
 	for i in MAX_ENGINES:
-		var bus := "Engine%d" % i
-		var idx := AudioServer.get_bus_index(bus)
-		if idx == -1:
-			idx = AudioServer.bus_count
-			AudioServer.add_bus(idx)
-			AudioServer.set_bus_name(idx, bus)
-			AudioServer.set_bus_send(idx, "Master")
-			var lp := AudioEffectLowPassFilter.new()
-			lp.db = AudioEffectFilter.FILTER_12DB   # the default 6 dB/oct leaks fizz
-			AudioServer.add_bus_effect(idx, lp)
-			AudioServer.add_bus_effect(idx, AudioEffectPanner.new())
-		_lowpass.append(AudioServer.get_bus_effect(idx, 0) as AudioEffectLowPassFilter)
-		_panner.append(AudioServer.get_bus_effect(idx, 1) as AudioEffectPanner)
 		var p := AudioStreamPlayer.new()
+		p.name = "Engine%d" % i
 		p.stream = loop
-		p.bus = bus
 		p.volume_db = -80.0
 		add_child(p)
 		# Start each car at a different point in the loop so they never phase together.
@@ -131,11 +107,13 @@ func _make_recorded_players() -> void:
 	var skid := SKID_LOOP.duplicate() as AudioStreamOggVorbis
 	skid.loop = true
 	_skid = AudioStreamPlayer.new()
+	_skid.name = "Skid"
 	_skid.stream = skid
 	_skid.volume_db = -80.0
 	add_child(_skid)
 	_skid.play()
 	_impact = AudioStreamPlayer.new()
+	_impact.name = "Impact"
 	_impact.stream = IMPACT
 	_impact.max_polyphony = 4
 	add_child(_impact)
@@ -146,11 +124,7 @@ func _init() -> void:
 	_t_pitch = _filled(1.0)
 	_pitch = _filled(1.0)
 	_t_vol = _filled(0.0)
-	_t_load = _filled(0.0)
-	_t_pan = _filled(0.0)
 	_vol = _filled(0.0)
-	_load = _filled(0.0)
-	_pan = _filled(0.0)
 	_gear.resize(MAX_ENGINES)
 	_gear.fill(0)
 	_echo.resize(ECHO_LEN)
@@ -172,10 +146,8 @@ func _notification(what: int) -> void:
 
 
 func shutdown() -> void:
-	_playback = null
-	if _player:
-		_player.stop()
-		_player.stream = null
+	for p in _shots:
+		p.stop()
 	for p in _engines:
 		p.stop()
 	if _skid:
@@ -199,7 +171,8 @@ func set_muted(m: bool) -> void:
 
 ## speed01: 0..~1.4 of top speed. throttle: -1..1 raw input (revs even while
 ## the car is held at the start line). loud: player cars are louder.
-## airborne: wheels spin free, so revs rise. pan: -1 (left) .. 1 (right).
+## airborne: wheels spin free, so revs rise. pan: kept for callers; browser
+## samples can't be panned reliably, so it is ignored.
 func set_engine(index: int, speed01: float, boosting: bool, loud: bool, throttle: float,
 		airborne: bool = false, pan: float = 0.0) -> void:
 	if index < 0 or index >= MAX_ENGINES:
@@ -223,10 +196,9 @@ func set_engine(index: int, speed01: float, boosting: bool, loud: bool, throttle
 	if boosting:
 		rpm += 0.18
 	_t_pitch[index] = (0.7 + rpm) * CAR_PITCH[index]
-	var ld := thr * (0.7 if airborne else 1.0)
-	_t_load[index] = minf(ld + (0.3 if boosting else 0.0), 1.0) * (1.0 if loud else CPU_BRIGHT)
-	_t_vol[index] = (1.0 if loud else ENGINE_CPU) * (0.55 + 0.25 * clampf(s, 0.0, 1.0) + 0.2 * ld)
-	_t_pan[index] = clampf(pan, -1.0, 1.0) * 0.6
+	var ld := minf(thr * (0.7 if airborne else 1.0) + (0.2 if boosting else 0.0), 1.0)
+	# The gas is heard as loudness (and revs): no filter on browser samples.
+	_t_vol[index] = (1.0 if loud else ENGINE_CPU) * (0.5 + 0.2 * clampf(s, 0.0, 1.0) + 0.3 * ld)
 
 
 func silence_engines() -> void:
@@ -240,16 +212,15 @@ func set_hiss(level: float) -> void:
 
 
 func beep(freq: float = 440.0, dur: float = 0.18) -> void:
-	_add_voice("beep", dur, freq, 0.2)
+	_shot("beep:%d:%.2f" % [int(freq), dur], [["beep", dur, freq, 0.2, 0.0]])
 
 
 func lap_chime() -> void:
-	_add_voice("chime", 0.6, 660.0, 0.2)
+	_shot("chime", [["chime", 0.6, 660.0, 0.2, 0.0]])
 
 
 func finish_fanfare() -> void:
-	_add_voice("chime", 0.6, 523.0, 0.18)
-	_add_voice("chime", 0.9, 784.0, 0.16, 0.18)
+	_shot("fanfare", [["chime", 0.6, 523.0, 0.18, 0.0], ["chime", 0.9, 784.0, 0.16, 0.18]])
 
 
 func thud(strength: float = 1.0) -> void:
@@ -276,7 +247,57 @@ func _impact_db(st: float) -> float:
 ## Nitro whoosh: full for your car, quiet for computer cars (they boost
 ## together just after GO, and stacked full-volume noise drowned the race).
 func whoosh(loud: bool = true) -> void:
-	_add_voice("whoosh", 0.6, 0.0, 0.25 if loud else 0.07)
+	_shot("whoosh", [["whoosh", 0.6, 0.0, 0.25, 0.0]], 0.0 if loud else CPU_WHOOSH_DB)
+
+
+## Plays the clip for `key`, rendering it from `voices` ([kind, dur, freq,
+## amp, delay] each) the first time.
+func _shot(key: String, voices: Array, gain_db: float = 0.0) -> void:
+	if capturing:
+		for v in voices:
+			_add_voice(v[0], v[1], v[2], v[3], v[4])
+		return
+	if not _clips.has(key):
+		_clips[key] = _render_clip(voices)
+	if _shots.is_empty():
+		return
+	var p := _shots[_next_shot]
+	_next_shot = (_next_shot + 1) % _shots.size()
+	p.stream = _clips[key]
+	p.volume_db = ONESHOT_DB + gain_db
+	p.play()
+	oneshot_played.emit(key.get_slice(":", 0), p)
+
+
+## Renders voices (plus the echo tail) into a 16-bit stereo clip.
+func _render_clip(voices: Array) -> AudioStreamWAV:
+	var saved := [_voices, _echo.duplicate(), _echo_pos, _echo_lp, _lim_gain]
+	_voices = []
+	_echo.fill(Vector2.ZERO)
+	_echo_pos = 0
+	_echo_lp = Vector2.ZERO
+	_lim_gain = 1.0
+	var longest := 0.0
+	for v in voices:
+		_add_voice(v[0], v[1], v[2], v[3], v[4])
+		longest = maxf(longest, v[1] + v[4])
+	var frames := mix(int((longest + 0.5) * MIX_RATE))   # + echo tail
+	_voices = saved[0]
+	_echo = saved[1]
+	_echo_pos = saved[2]
+	_echo_lp = saved[3]
+	_lim_gain = saved[4]
+	var data := PackedByteArray()
+	data.resize(frames.size() * 4)
+	for i in frames.size():
+		data.encode_s16(i * 4, int(clampf(frames[i].x, -1.0, 1.0) * 32767.0))
+		data.encode_s16(i * 4 + 2, int(clampf(frames[i].y, -1.0, 1.0) * 32767.0))
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.stereo = true
+	wav.mix_rate = int(MIX_RATE)
+	wav.data = data
+	return wav
 
 
 func _add_voice(kind: String, dur: float, freq: float, amp: float, delay: float = 0.0) -> void:
@@ -294,17 +315,12 @@ func _add_voice(kind: String, dur: float, freq: float, amp: float, delay: float 
 func _step(dt: float) -> void:
 	var k_fast := 1.0 - exp(-dt / 0.05)
 	var k_pitch := 1.0 - exp(-dt / 0.07)
-	var k_pan := 1.0 - exp(-dt / 0.15)
 	for i in _engines.size():
 		_vol[i] += (_t_vol[i] - _vol[i]) * k_fast
 		_pitch[i] += (_t_pitch[i] - _pitch[i]) * k_pitch
-		_load[i] += (_t_load[i] - _load[i]) * k_fast
-		_pan[i] += (_t_pan[i] - _pan[i]) * k_pan
 		var p := _engines[i]
 		p.volume_db = ENGINE_DB + linear_to_db(_vol[i]) if _vol[i] > 0.0005 else -80.0
 		p.pitch_scale = clampf(_pitch[i], 0.3, 3.0)
-		_lowpass[i].cutoff_hz = engine_cutoff(i)
-		_panner[i].pan = _pan[i]
 	if _skid:
 		_skid_level += (_skid_target - _skid_level) * k_fast
 		_skid.volume_db = SKID_DB + linear_to_db(_skid_level) if _skid_level > 0.003 else -80.0
@@ -318,14 +334,6 @@ func settle() -> void:
 
 func engine_player(i: int) -> AudioStreamPlayer:
 	return _engines[i]
-
-
-func engine_cutoff(i: int) -> float:
-	return lerpf(CUTOFF_OFF, CUTOFF_ON, _load[i] * _load[i])
-
-
-func engine_pan(i: int) -> float:
-	return _pan[i]
 
 
 func skid_player() -> AudioStreamPlayer:
@@ -342,26 +350,13 @@ func impact_player() -> AudioStreamPlayer:
 
 func _process(delta: float) -> void:
 	_step(delta)
+	# Offline render (--audio-render): the one-shots, mixed in real frame time.
 	if capturing:
 		_cap_frac += delta * MIX_RATE
 		var n := int(_cap_frac)
 		_cap_frac -= n
 		if n > 0:
 			capture.append_array(mix(n))
-		return
-	if _playback == null:
-		return
-	var frames := _playback.get_frames_available()
-	if frames <= 0:
-		return
-	if muted:
-		_voices.clear()
-		var silence := PackedVector2Array()
-		silence.resize(frames)
-		silence.fill(Vector2.ZERO)
-		_playback.push_buffer(silence)
-		return
-	_playback.push_buffer(mix(frames))
 
 
 ## Renders `frames` stereo samples of the current mix.

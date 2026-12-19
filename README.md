@@ -286,7 +286,8 @@ sector in order.
 
 ## Notes
 
-* Headless runs print `ObjectDB instances leaked at exit` about the audio generator. A minimal
-  project with a bare `AudioStreamGenerator` prints the same warning, so it comes from the
-  engine and is harmless.
+* Web builds play every sound as a browser sample (Web Audio, Godot's default on the web).
+  Mixing in Godot on the game thread crackled on phones whenever a frame ran late, so the game
+  uses no audio effects or live generators: the synthesized beeps, chimes and whooshes are
+  rendered into clips once, and the engine recording is pre-filtered.
 * If you export the game, add `*.json` to the export filter so the tracks are included.

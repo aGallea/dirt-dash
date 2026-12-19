@@ -45,32 +45,30 @@ func _run() -> void:
 	check(flat_out < 2.6, "top speed stays below chipmunk pitch (%.2f)" % flat_out)
 	check(idle > 0.5, "idle isn't a slowed-down rumble (%.2f)" % idle)
 
-	# Throttle opens the sound up; lifting off muffles it.
-	sfx.set_engine(0, 0.5, false, true, 1.0)
-	sfx.settle()
-	var open: float = sfx.engine_cutoff(0)
+	# Gas is heard: full throttle is louder than lifting off at the same speed.
 	sfx.set_engine(0, 0.5, false, true, 0.0)
 	sfx.settle()
-	check(sfx.engine_cutoff(0) < open * 0.6, "lifting off muffles the engine (%.0f vs %.0f Hz)" % [sfx.engine_cutoff(0), open])
+	var lift_db: float = sfx.engine_player(0).volume_db
+	sfx.set_engine(0, 0.5, false, true, 1.0)
+	sfx.settle()
+	check(sfx.engine_player(0).volume_db > lift_db + 2.5, "gas is louder than lifting off (%.1f vs %.1f dB)" % [sfx.engine_player(0).volume_db, lift_db])
 
 	# The player's car is louder than computer cars.
-	sfx.set_engine(0, 0.5, false, true, 1.0)
 	sfx.set_engine(1, 0.5, false, false, 1.0)
 	sfx.settle()
 	check(sfx.engine_player(0).volume_db > sfx.engine_player(1).volume_db + 6.0, "your engine is louder than CPU engines")
 	check(absf(sfx.engine_player(0).pitch_scale - sfx.engine_player(1).pitch_scale) > 0.03, "cars have different engine notes")
-	# Gas brightens your engine but never lets the recording's fizz through
-	# (8 kHz made pressing gas sound cluttered), and computer engines stay
-	# dark so four of them don't stack up hiss.
-	check(sfx.engine_cutoff(0) <= 3000.0, "full gas opens your engine only to ~3 kHz (got %.0f Hz)" % sfx.engine_cutoff(0))
-	check(sfx.engine_cutoff(1) <= 1600.0, "computer engines stay dark on full gas (got %.0f Hz)" % sfx.engine_cutoff(1))
-	var lp := AudioServer.get_bus_effect(AudioServer.get_bus_index("Engine0"), 0) as AudioEffectLowPassFilter
-	check(lp.db != AudioEffectFilter.FILTER_6DB, "engine filter cuts steeply (12 dB/octave or more)")
 
-	# Pan follows the car's screen position.
-	sfx.set_engine(2, 0.5, false, false, 1.0, false, -1.0)
-	sfx.settle()
-	check(sfx.engine_pan(2) < -0.3, "a car on the left is heard on the left (%.2f)" % sfx.engine_pan(2))
+	# Web: the browser must play every sound itself ("Sample" playback). Godot
+	# mixing on the game thread ("Stream") crackles whenever a frame runs late.
+	# (The project setting numbers its options 0 = Stream, 1 = Sample.)
+	check(int(ProjectSettings.get_setting("audio/general/default_playback_type.web", 0)) == 1, "web plays sounds as browser samples")
+	var players := sfx.find_children("*", "AudioStreamPlayer", true, false)
+	check(players.size() >= SfxScript.MAX_ENGINES + 2, "found the sound players (%d)" % players.size())
+	for p: AudioStreamPlayer in players:
+		check(p.playback_type == AudioServer.PLAYBACK_TYPE_DEFAULT, "%s doesn't force Godot-side mixing" % p.name)
+		check(not (p.stream is AudioStreamGenerator), "%s plays a recording, not a live generator" % p.name)
+		check(p.bus == "Master", "%s needs no effect bus (samples can't use effects)" % p.name)
 
 	# Silence.
 	sfx.silence_engines()
@@ -90,15 +88,25 @@ func _run() -> void:
 	sfx.settle()
 	check(sfx.skid_player().stream != null and sfx.skid_player().volume_db > quiet + 20.0, "sliding plays the skid recording")
 
-	# Nitro whoosh: computer cars boost a second after GO, so theirs must not
-	# be full-volume noise stacking up with yours.
-	sfx._voices.clear()
+	# One-shots (beeps, chimes, whoosh) are clips rendered once at startup.
+	var shots: Array = []
+	sfx.oneshot_played.connect(func(kind: String, p: AudioStreamPlayer) -> void: shots.append([kind, p.stream, p.volume_db]))
+	sfx.beep(440.0, 0.2)
+	sfx.beep(880.0, 0.55)
+	sfx.lap_chime()
+	sfx.finish_fanfare()
 	sfx.whoosh()
-	var mine_amp: float = sfx._voices[-1]["amp"]
 	sfx.whoosh(false)
-	var cpu_amp: float = sfx._voices[-1]["amp"]
-	check(cpu_amp <= mine_amp * 0.35, "a computer car's nitro whoosh is quiet (%.2f vs yours %.2f)" % [cpu_amp, mine_amp])
-	sfx._voices.clear()
+	check(shots.size() == 6, "every one-shot plays (got %d)" % shots.size())
+	for sh in shots:
+		check(sh[1] is AudioStreamWAV and (sh[1] as AudioStreamWAV).data.size() > 1000, "%s is a rendered clip" % sh[0])
+	if shots.size() == 6:
+		check(shots[0][1] != shots[1][1], "different beeps are different clips")
+		# Computer cars boost a second after GO: theirs must not be full-volume
+		# noise stacking up with yours.
+		check(shots[5][2] <= shots[4][2] - 9.0, "a computer car's nitro whoosh is quiet (%.1f vs yours %.1f dB)" % [shots[5][2], shots[4][2]])
+	sfx.beep(440.0, 0.2)
+	check(shots.size() == 7 and shots[6][1] == shots[0][1], "the same beep reuses its clip")
 
 	# Impacts: recorded, louder for harder hits, and pile-ups fold into one.
 	var plays := [0]
