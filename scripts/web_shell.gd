@@ -19,6 +19,13 @@ static func is_mobile() -> bool:
 			or (OS.has_feature("web_macos") and DisplayServer.is_touchscreen_available())
 
 
+## A tablet-sized touch screen (shorter side at least 600 CSS px).
+static func is_tablet() -> bool:
+	if not OS.has_feature("web"):
+		return false
+	return bool(JavaScriptBridge.eval("Math.min(screen.width, screen.height) >= 600 && navigator.maxTouchPoints > 0", true))
+
+
 static func is_ios() -> bool:
 	return OS.has_feature("web_ios")
 
