@@ -370,6 +370,14 @@ func _web_app() -> bool:
 	check(RotateOverlay.should_show(Rect2(0, 0, 720, 1280), true), "portrait phone shows rotate prompt")
 	check(not RotateOverlay.should_show(Rect2(0, 0, 1560, 720), true), "landscape phone: no prompt")
 	check(not RotateOverlay.should_show(Rect2(0, 0, 720, 1280), false), "tall desktop window without touch: no prompt")
+	# The card names the device and tells how to get past a rotation lock.
+	var phone_txt := RotateOverlay.message(false)
+	var tablet_txt := RotateOverlay.message(true)
+	check(phone_txt[0] == "Turn your phone sideways", "phone card names a phone (got %s)" % phone_txt[0])
+	check(tablet_txt[0] == "Turn your tablet sideways", "tablet card names a tablet (got %s)" % tablet_txt[0])
+	check(tablet_txt[1].contains("rotation lock") and phone_txt[1].contains("rotation lock"),
+		"the card says what to do when the screen won't turn")
+	check(not WebShell.is_tablet(), "not a tablet outside a browser")
 	var ov := RotateOverlay.new()
 	root.add_child(ov)
 	ov.set_shown(true)

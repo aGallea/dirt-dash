@@ -1,13 +1,24 @@
 class_name RotateOverlay
 extends Control
-## Phones held upright: cover the game with a "rotate your phone" card.
+## Phones and tablets held upright: cover the game with a "turn it sideways"
+## card. Tablets often have rotation locked, so the card says how to unlock it.
+
+var _tablet := false
 
 
 static func should_show(view: Rect2, touch: bool) -> bool:
 	return touch and view.size.y > view.size.x
 
 
+## Title and hint lines for the card.
+static func message(tablet: bool) -> Array[String]:
+	var device := "tablet" if tablet else "phone"
+	return ["Turn your %s sideways" % device,
+		"Dirt Dash plays in landscape.\nScreen not turning? Switch off rotation lock."]
+
+
 func _ready() -> void:
+	_tablet = WebShell.is_tablet()
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	get_viewport().size_changed.connect(refresh)
@@ -37,5 +48,6 @@ func _draw() -> void:
 	var tip := c + Vector2(0, -70) + Vector2.from_angle(0.5) * 140.0
 	draw_colored_polygon(PackedVector2Array([tip + Vector2(-14, -4), tip + Vector2(10, -10), tip + Vector2(0, 14)]), Color("ffb347"))
 	var font := get_theme_default_font()
-	draw_string(font, Vector2(view.position.x, c.y + 110), "Rotate your phone", HORIZONTAL_ALIGNMENT_CENTER, view.size.x, 40, Color("ffb347"))
-	draw_string(font, Vector2(view.position.x, c.y + 160), "Dirt Dash plays in landscape", HORIZONTAL_ALIGNMENT_CENTER, view.size.x, 22, Color("d8c3a0"))
+	var text := message(_tablet)
+	draw_string(font, Vector2(view.position.x, c.y + 110), text[0], HORIZONTAL_ALIGNMENT_CENTER, view.size.x, 40, Color("ffb347"))
+	draw_multiline_string(font, Vector2(view.position.x, c.y + 160), text[1], HORIZONTAL_ALIGNMENT_CENTER, view.size.x, 22, -1, Color("d8c3a0"))
