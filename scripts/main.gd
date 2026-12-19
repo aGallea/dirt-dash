@@ -35,6 +35,8 @@ var _update_waiting: bool = false   ## A newer web build is ready; applied at th
 var _pwa_update: Callable = JavaScriptBridge.pwa_update
 var server_url: String = GameConfig.ONLINE_SERVER_URL   ## Relay address; "" hides ONLINE.
 var _online: OnlineMenu
+## Shares an invite link (swapped out by the autotest).
+var _share: Callable = RoomLink.share
 var _net: NetSession
 var _link: RaceLink                 ## Online race <-> session, while one runs.
 
@@ -130,6 +132,12 @@ func _ready() -> void:
 			_run_demo.call_deferred(float(a.substr(7)), t_idx)
 			return
 	show_menu()
+	# Opened from an invite link: straight to the join screen.
+	var invited := RoomLink.code_from(RoomLink.page_query())
+	if invited != "":
+		RoomLink.clear_query()
+		if server_url != "":
+			_open_from_link.call_deferred(invited)
 
 
 # --------------------------------------------------------------------------
@@ -275,6 +283,7 @@ func _wire_online() -> void:
 		_net.join_room(server_url, code, n))
 	_online.settings_changed.connect(func(t: int, l: int, f: int) -> void: _net.send_settings(t, l, f))
 	_online.start_pressed.connect(func() -> void: _net.send_start())
+	_online.share_pressed.connect(_share_room_link)
 	_net.lobby_changed.connect(_on_lobby_changed)
 	_net.race_started.connect(_on_online_start)
 	_net.race_ended.connect(_on_online_ended)
@@ -372,6 +381,32 @@ func _open_online() -> void:
 		_net.join_room(server_url, saved["code"], GameSettings.player_name, saved["pid"], saved["token"])
 		return
 	_online.show_entry()
+
+
+## An invite link: the join screen with its code filled in (one tap on JOIN).
+func _open_from_link(code: String) -> void:
+	_open_online()
+	if _net.code == "" and _online._entry.visible:
+		_online.show_entry(code)
+
+
+func _share_room_link() -> void:
+	if _net.code == "":
+		return
+	var url := RoomLink.make(RoomLink.page(), _net.code)
+	_online.show_share_note("")
+	_share.call(url, RoomLink.message(_net.code), _on_shared.bind(url))
+
+
+## How SHARE LINK went: the share sheet needs no note; a copy or a failure does.
+func _on_shared(how: String, url: String) -> void:
+	match how:
+		"copied":
+			_online.show_share_note("Link copied — paste it in WhatsApp or a message")
+		"show":
+			_online.show_share_note("Send your friends this link:\n" + url)
+		_:
+			_online.show_share_note("")
 
 
 func _remember_name(n: String) -> bool:
@@ -618,6 +653,45 @@ func _check_online_roster() -> bool:
 	return ok
 
 
+## Invite links: opening one lands on the join screen with the code filled
+## in; SHARE LINK in the lobby hands the link to the share hook.
+func _check_room_link() -> bool:
+	var fails: Array[String] = []
+	var saved_url := server_url
+	server_url = "ws://test"
+	GameSettings.player_name = "Asaf"
+	_open_from_link("KPQX")
+	if mode != Mode.ONLINE or not _online.visible or not _online._entry.visible:
+		fails.append("link doesn't open the join screen")
+	if _online._code_edit.text != "KPQX":
+		fails.append("link code not filled in ('%s')" % _online._code_edit.text)
+	if _online._name_edit.text != "Asaf":
+		fails.append("saved name not filled in")
+	var shared: Array = []
+	_share = func(url: String, text: String, done: Callable) -> void:
+		shared.append([url, text])
+		done.call("copied")
+	_net.code = "KPQX"
+	_online.show_lobby("KPQX", [{"pid": "a", "name": "Asaf", "order": 0, "connected": true}], "a", "a", {"track": 0, "laps": 3, "fill": 0}, "lobby")
+	if not _online._share_btn.visible:
+		fails.append("no SHARE LINK button in the lobby")
+	if not ("?room=KPQX" in _online._link_label.text):
+		fails.append("lobby doesn't show the link ('%s')" % _online._link_label.text)
+	_online._share_btn.pressed.emit()
+	if shared.size() != 1 or not shared[0][0].ends_with("?room=KPQX"):
+		fails.append("share got %s" % [shared])
+	if not ("copied" in _online._share_note.text.to_lower()):
+		fails.append("copy fallback not reported ('%s')" % _online._share_note.text)
+	_share = RoomLink.share
+	_net.code = ""
+	server_url = saved_url
+	show_menu()
+	for f in fails:
+		print("   FAIL: ", f)
+	print("[autotest] room link: ", "ok" if fails.is_empty() else "FAIL")
+	return fails.is_empty()
+
+
 ## A computer car's nitro gets a quiet whoosh; yours stays full.
 func _check_boost_sound() -> bool:
 	_new_race(1, 1, false)
@@ -668,6 +742,7 @@ func _run_autotest() -> void:
 	ok = _check_online_results_menu() and ok
 	ok = _check_solo_keys() and ok
 	ok = _check_boost_sound() and ok
+	ok = _check_room_link() and ok
 	_menu.visible = false
 	for i in GameConfig.TRACKS.size():
 		track_index = i
