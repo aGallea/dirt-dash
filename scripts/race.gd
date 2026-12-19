@@ -209,6 +209,8 @@ func _spawn_car(i: int, human: bool, pnum: int, grid_pos: int) -> Car:
 	var slot := track.grid_slot(grid_pos)
 	car.position = slot["pos"]
 	car.rotation = slot["heading"]
+	# Drawn smoothed between physics steps: start in place, no slide from (0, 0).
+	car.reset_physics_interpolation()
 	var proj := track.project(car.position)
 	car.track_s = proj["s"]
 	car.track_index = proj["index"]

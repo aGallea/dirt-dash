@@ -346,6 +346,10 @@ func _web_app() -> bool:
 		var path: String = cfg.get_value(o, "progressive_web_app/" + key, "")
 		check(path != "" and FileAccess.file_exists(path), "PWA %s exists (%s)" % [key, path])
 	check(ProjectSettings.get_setting("application/config/icon", "") == "res://icons/icon_512.png", "project icon (iPhone home screen) is the game icon")
+	# Phones redraw at 90/120 Hz: without smoothing, 60 Hz physics made cars
+	# move, move, stop (visible stutter).
+	check(ProjectSettings.get_setting("physics/common/physics_interpolation", false) == true, "cars drawn smoothed between physics steps")
+	check(ProjectSettings.get_setting("physics/common/physics_jitter_fix", 0.5) == 0.0, "no jitter fix fighting the smoothing")
 	check(not WebShell.is_standalone(), "not standalone off the web")
 	WebShell.request_fullscreen(root)   # no-op off the web; must not error
 	return true
