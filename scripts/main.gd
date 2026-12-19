@@ -76,13 +76,20 @@ func _ready() -> void:
 	add_child(top)
 	_rotate = RotateOverlay.new()
 	top.add_child(_rotate)
+	_menu = MainMenu.new()
+	_ui.add_child(_menu)
 	if OS.has_feature("web"):
 		# The installed web app caches the game: pick up new deploys, but never mid-race.
+		# (After the menu exists: an update found now shows its UPDATE button.)
 		JavaScriptBridge.pwa_update_available.connect(_on_web_update)
 		if JavaScriptBridge.pwa_needs_update():
 			_on_web_update()
-	_menu = MainMenu.new()
-	_ui.add_child(_menu)
+		# Look for new deploys every few minutes while the game stays open.
+		var poll := Timer.new()
+		poll.wait_time = 180.0
+		poll.autostart = true
+		poll.timeout.connect(WebShell.check_for_update)
+		add_child(poll)
 	_results = FinishScreen.new()
 	_results.visible = false
 	_ui.add_child(_results)
@@ -96,6 +103,10 @@ func _ready() -> void:
 	_menu.play_requested.connect(start_race)
 	_menu.track_changed.connect(_on_track_changed)
 	_menu.sound_toggled.connect(toggle_mute)
+	_menu.update_requested.connect(func() -> void:
+		if _pwa_update.call() != OK:   # reloads the page on success
+			_update_waiting = false
+			_menu.show_update(false))
 	_results.rematch_requested.connect(func() -> void:
 		if _net.code != "":
 			_back_to_lobby()
@@ -156,6 +167,7 @@ func show_menu() -> void:
 	_new_race(0, laps, true)
 	_menu.grab()
 	_apply_waiting_update()
+	WebShell.check_for_update()
 
 
 func start_race(humans: int) -> void:
@@ -221,9 +233,11 @@ func toggle_mute() -> void:
 
 
 ## A newer web build is waiting. Apply it the next time the player comes back to
-## the menu, so the page never reloads mid-race or while they pick a track.
+## the menu, so the page never reloads mid-race or while they pick a track; in
+## the menu meanwhile, an UPDATE button offers it straight away.
 func _on_web_update() -> void:
 	_update_waiting = true
+	_menu.show_update(true)
 
 
 func _apply_waiting_update() -> void:
@@ -232,6 +246,7 @@ func _apply_waiting_update() -> void:
 	# Reloads the page on success; if it can't, stay on this build.
 	if _pwa_update.call() != OK:
 		_update_waiting = false
+		_menu.show_update(false)
 
 
 func _on_touch_mode_started() -> void:
@@ -460,6 +475,20 @@ func _check_web_update_path() -> bool:
 	if calls[0] != 0 or not _update_waiting:
 		print("   FAIL: update applied while browsing the menu")
 		ok = false
+	# ...but the menu offers it, and the button applies it.
+	if not _menu._update_btn.visible:
+		print("   FAIL: menu doesn't offer the waiting update")
+		ok = false
+	_menu._update_btn.pressed.emit()
+	if calls[0] != 1:
+		print("   FAIL: UPDATE button didn't apply the update (calls=%d)" % calls[0])
+		ok = false
+	calls[0] = 0
+	_update_waiting = true
+	# The menu says which build this is.
+	if not BuildInfo.VERSION in _menu._version.text:
+		print("   FAIL: menu doesn't show the version (got '%s')" % _menu._version.text)
+		ok = false
 	# Back from a race: the menu is fully shown, then the update is applied.
 	start_race(1)
 	show_menu()
@@ -471,7 +500,7 @@ func _check_web_update_path() -> bool:
 	result[0] = FAILED
 	start_race(1)
 	show_menu()
-	if _update_waiting or not _menu.visible:
+	if _update_waiting or not _menu.visible or _menu._update_btn.visible:
 		print("   FAIL: failed update left the game stuck")
 		ok = false
 	_pwa_update = JavaScriptBridge.pwa_update
