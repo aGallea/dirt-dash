@@ -618,12 +618,39 @@ func _check_online_roster() -> bool:
 	return ok
 
 
+## One player on the keyboard drives with WASD or the arrows; with two
+## players each keeps their own keys.
+func _check_solo_keys() -> bool:
+	var fails: Array[String] = []
+	_new_race(1, 1, false)
+	var humans := race.cars.filter(func(c: Car) -> bool: return c.is_human)
+	if humans.size() != 1 or not (humans[0].driver as PlayerInput).solo:
+		fails.append("1P race: arrows don't drive the player")
+	_new_race(2, 1, false)
+	humans = race.cars.filter(func(c: Car) -> bool: return c.is_human)
+	if humans.size() != 2 or (humans[0].driver as PlayerInput).solo or (humans[1].driver as PlayerInput).solo:
+		fails.append("2P race: a player reads the other's keys")
+	_unlink_race()
+	race.queue_free()
+	remove_child(race)
+	race = RaceScene.instantiate()
+	add_child(race)
+	race.setup_online(GameConfig.TRACKS[0], 1, [{"car": 0, "pid": "me", "name": "Me"}], "me", true, 1, _touch)
+	if race.my_car == null or not (race.my_car.driver as PlayerInput).solo:
+		fails.append("online race: arrows don't drive my car")
+	for f in fails:
+		print("[autotest]   FAIL ", f)
+	print("[autotest] solo keys: ", "ok" if fails.is_empty() else "FAIL")
+	return fails.is_empty()
+
+
 func _run_autotest() -> void:
 	var ok := _check_web_update_path()
 	ok = _check_online_roster() and ok
 	ok = _check_online_menu() and ok
 	ok = _check_online_end_rule() and ok
 	ok = _check_online_results_menu() and ok
+	ok = _check_solo_keys() and ok
 	_menu.visible = false
 	for i in GameConfig.TRACKS.size():
 		track_index = i

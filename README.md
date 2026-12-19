@@ -124,6 +124,8 @@ godot --headless --path . -- --demo=14 --track=0 --audio-render=/tmp/race.wav
 | **Player 1** | `W` `A` `S` `D` | `Left Shift` or `Space` |
 | **Player 2** | Arrow keys | `Right Shift` or `Enter` |
 
+Playing alone (1P or online), the arrow keys, `Enter` and `Right Shift` drive your car too.
+
 * `S` / `↓` brakes, and reverses once you've stopped. Braking hard in a turn makes the rear end
   slide out.
 * `M` mutes and unmutes. `Esc` takes you back to the menu.
