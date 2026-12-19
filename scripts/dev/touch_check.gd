@@ -96,6 +96,7 @@ func _controls() -> bool:
 		check(r.has(key) and r[key] is Rect2, "layout has " + key)
 	var view := UIStyle.visible_rect(tc)
 	var game := Rect2(UIStyle.center_in(view, UIStyle.BASE_SIZE), UIStyle.BASE_SIZE)
+	_cross(tc)
 
 	# First touch anywhere turns touch mode on (even on the track area).
 	_touch(tc, 0, game.get_center(), true)
@@ -375,6 +376,20 @@ func _menu() -> bool:
 	menu._controls_btn.pressed.emit()
 	check(GameSettings.controls == "wheel", "controls cycle back to wheel")
 	check(not menu._ios_hint.visible, "no iPhone hint off iOS")
+	# The panel hides the track behind it, so it shows a map of the pick.
+	check(menu._thumb.track != null and menu._thumb.track.name == menu.track_names[menu.track_index], "menu shows a map of the chosen track")
+	menu._track_btn.pressed.emit()
+	check(menu._thumb.track.name == menu.track_names[1], "the map follows the track button (got %s)" % menu._thumb.track.name)
+	check(menu._thumb.size.x >= 300.0 and menu._thumb.size.y >= 160.0, "the map is big enough to read (%s)" % menu._thumb.size)
+	# Tallest case (touch buttons, ONLINE shown) still fits on the screen.
+	menu.set_online_available(true)
+	await process_frame
+	await process_frame
+	# The game's base screen (stretch "expand" only ever adds width to it).
+	var screen := Rect2(0, 0, ProjectSettings.get_setting("display/window/size/viewport_width"),
+			ProjectSettings.get_setting("display/window/size/viewport_height"))
+	var box := Rect2(UIStyle.center_in(screen, menu._panel.size), menu._panel.size)
+	check(screen.encloses(box), "touch menu fits on screen (%s in %s)" % [box, screen])
 	GameSettings.controls = saved
 	GameSettings.save_to()
 	menu.queue_free()
@@ -496,3 +511,27 @@ func _keypad() -> bool:
 	menu._keypad.press("DONE")
 	menu.queue_free()
 	return true
+
+
+## Right thumb: the four buttons sit in a cross like a gamepad's face buttons,
+## FIRE on top, BRAKE left, NITRO right, GAS at the bottom.
+func _cross(tc: TouchControls) -> void:
+	for view: Rect2 in [Rect2(0, 0, 1280, 720), Rect2(0, 0, 1560, 720), Rect2(0, 0, 1280, 960)]:
+		var r: Dictionary = tc.layout_rects(view)
+		var c := {}
+		for k in ["gas", "brake", "nitro", "fire"]:
+			c[k] = (r[k] as Rect2).get_center()
+			check(view.encloses(r[k]), "%s on screen in %s" % [k, view.size])
+			check(r[k].position.x > view.position.x + view.size.x * 0.4, "%s clear of the steering half" % k)
+		var mid: Vector2 = (c["gas"] + c["fire"]) * 0.5
+		check(absf(c["fire"].x - mid.x) < 2.0 and c["fire"].y < mid.y, "FIRE on top (%s)" % view.size)
+		check(absf(c["gas"].x - mid.x) < 2.0 and c["gas"].y > mid.y, "GAS at the bottom (%s)" % view.size)
+		check(absf(c["brake"].y - mid.y) < 2.0 and c["brake"].x < mid.x, "BRAKE on the left (%s)" % view.size)
+		check(absf(c["nitro"].y - mid.y) < 2.0 and c["nitro"].x > mid.x, "NITRO on the right (%s)" % view.size)
+		# Every point of a button's circle picks that button, and only it.
+		for k in c:
+			var rad: float = (r[k] as Rect2).size.x * 0.5
+			for i in 16:
+				var p: Vector2 = c[k] + Vector2.from_angle(TAU * i / 16.0) * rad * 0.95
+				check(tc.button_at(p, r) == k, "edge of %s picks %s (got %s)" % [k, k, tc.button_at(p, r)])
+		check(tc.button_at(mid, r) == "", "the middle of the cross picks nothing")

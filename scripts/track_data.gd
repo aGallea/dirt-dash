@@ -18,6 +18,10 @@ enum Section { OPEN, DECK, TUNNEL }
 
 const SAMPLE_SPACING := 6.0
 const CHECKPOINT_COUNT := 8
+## Handling multipliers a track may set in its "physics" block (1.0 = normal).
+const PHYSICS_KEYS := ["grip", "drift", "top_speed", "accel", "drag", "steer"]
+const PHYSICS_MIN := 0.5
+const PHYSICS_MAX := 1.5
 
 var name: String = "Track"
 var description: String = ""
@@ -45,6 +49,8 @@ var ramps: Array[Dictionary] = []        ## {s_lip, len, h} for drawing jump ram
 var bridges: Array[Dictionary] = []      ## {s0, s1, h} deck ranges for drawing.
 var tunnels: Array[Dictionary] = []      ## {s0, s1} covered ranges for drawing.
 var _elevation_src: Array = []
+## Handling multipliers for cars on this track (see PHYSICS_KEYS).
+var physics: Dictionary = {}
 
 
 static func load_from_file(path: String) -> TrackData:
@@ -80,10 +86,20 @@ func _init_from_dict(d: Dictionary) -> void:
 		patches.append({"type": ty, "pos": Vector2(float(p["x"]), float(p["y"])), "r": float(p["r"])})
 	theme = str(d.get("theme", "dirt"))
 	base_surface = Surface.SNOW if str(d.get("surface", "dirt")) == "snow" else Surface.DIRT
-	grip_hint = 0.8 if base_surface == Surface.SNOW else 1.0
+	physics = _read_physics(d.get("physics", {}))
+	grip_hint = (0.8 if base_surface == Surface.SNOW else 1.0) * clampf(float(physics["grip"]), 0.7, 1.2)
 	_elevation_src = d.get("elevation", [])
 	_build()
 	_build_elevation()
+
+
+## Known keys only, numbers only, each kept between PHYSICS_MIN and PHYSICS_MAX.
+static func _read_physics(src: Variant) -> Dictionary:
+	var out := {}
+	for k in PHYSICS_KEYS:
+		var v: Variant = src.get(k, 1.0) if src is Dictionary else 1.0
+		out[k] = clampf(float(v), PHYSICS_MIN, PHYSICS_MAX) if (v is float or v is int) else 1.0
+	return out
 
 
 func _build() -> void:
@@ -380,6 +396,7 @@ func diagnostics() -> Dictionary:
 				min_r = r
 				min_r_at = b
 	var min_sep := INF
+	var min_sep_at := Vector2.ZERO
 	var skip := int(ceil(wall_distance() * 3.5 / ds))
 	for i in range(0, n, 2):
 		for j in range(0, n, 2):
@@ -392,10 +409,12 @@ func diagnostics() -> Dictionary:
 				continue  # bridge over another road: allowed to cross
 			if dh >= 8.0 and points[i].distance_to(points[j]) > half_width * 2.0 + 12.0:
 				continue  # bridge approach beside the road below: surfaces stay apart
-			min_sep = minf(min_sep, points[i].distance_to(points[j]))
+			if points[i].distance_to(points[j]) < min_sep:
+				min_sep = points[i].distance_to(points[j])
+				min_sep_at = points[i]
 	var lo := Vector2(INF, INF)
 	var hi := Vector2(-INF, -INF)
 	for p in points:
 		lo = Vector2(minf(lo.x, p.x), minf(lo.y, p.y))
 		hi = Vector2(maxf(hi.x, p.x), maxf(hi.y, p.y))
-	return {"length": length, "min_radius": min_r, "min_radius_at": min_r_at, "min_separation": min_sep, "bounds_lo": lo, "bounds_hi": hi}
+	return {"length": length, "min_radius": min_r, "min_radius_at": min_r_at, "min_separation": min_sep, "min_separation_at": min_sep_at, "bounds_lo": lo, "bounds_hi": hi}

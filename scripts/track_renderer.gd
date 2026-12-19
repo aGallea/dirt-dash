@@ -21,6 +21,9 @@ const PALETTES := {
 		"barrier_dark": Color("3b2615"), "barrier": Color("8a5a2e"), "barrier_top": Color("b07a44"),
 		"curb_a": Color("e8e4d8"), "curb_b": Color("c8322a"),
 		"roof": Color("7a5a3e"), "roof_top": Color("8f6c4a"), "roof_cap": Color("5d7a34"),
+		"ramp_wood": Color("9b6a3c"), "ramp_edge": Color("4a2e16"), "plank": Color("8d6a44"),
+		"grid_line": Color(1, 1, 1, 0.6), "bg_dark": 0.22, "tufts": true,
+		"decor": "tyres_hay", "decor_count": 26, "deck_snow": false, "roof_pines": false,
 	},
 	"snow": {
 		"track": Color("c3ceda"), "track_dark": Color("a3b1c1"), "verge": Color("eef3f8"),
@@ -29,6 +32,45 @@ const PALETTES := {
 		"barrier_dark": Color("6e2a10"), "barrier": Color("e0662a"), "barrier_top": Color("ffa060"),
 		"curb_a": Color("f4f6f8"), "curb_b": Color("2f6fd0"),
 		"roof": Color("6b6a72"), "roof_top": Color("85848c"), "roof_cap": Color("f2f6fa"),
+		"ramp_wood": Color("dfe8f0"), "ramp_edge": Color("7d93ab"), "plank": Color("7d6650"),
+		"grid_line": Color(0.2, 0.3, 0.45, 0.6), "bg_dark": 0.08, "tufts": false,
+		"decor": "snowy_pines", "decor_count": 34, "deck_snow": true, "roof_pines": true,
+	},
+	# Pale sand, cacti and bleached rocks.
+	"desert": {
+		"track": Color("d2a464"), "track_dark": Color("b98a4f"), "verge": Color("e8cf98"),
+		"track_specks": [Color("b98a4f"), Color("c9995a"), Color("e0b878"), Color("a87c46"), Color("ecc98e")],
+		"verge_specks": [Color("f2deae"), Color("d8b77c"), Color("c4a26c")],
+		"barrier_dark": Color("4a2a12"), "barrier": Color("a5652e"), "barrier_top": Color("d08a48"),
+		"curb_a": Color("f6efe0"), "curb_b": Color("2a8a8a"),
+		"roof": Color("b0784a"), "roof_top": Color("c48a58"), "roof_cap": Color("e0bf86"),
+		"ramp_wood": Color("8a5a30"), "ramp_edge": Color("3e2410"), "plank": Color("9a6a3c"),
+		"grid_line": Color(0.35, 0.2, 0.08, 0.6), "bg_dark": 0.1, "tufts": false,
+		"decor": "cacti", "decor_count": 30, "deck_snow": false, "roof_pines": false,
+	},
+	# Dark loam under a pine forest.
+	"forest": {
+		"track": Color("7a5236"), "track_dark": Color("62412a"), "verge": Color("8a7a4a"),
+		"track_specks": [Color("62412a"), Color("6e4a30"), Color("8e6444"), Color("4f3624"), Color("9a7656")],
+		"verge_specks": [Color("6e6a3a"), Color("a08c58"), Color("5a5a30")],
+		"barrier_dark": Color("2a1a0c"), "barrier": Color("6e4a26"), "barrier_top": Color("94683a"),
+		"curb_a": Color("eee8d8"), "curb_b": Color("2e7a3a"),
+		"roof": Color("5e5244"), "roof_top": Color("706252"), "roof_cap": Color("3c6a30"),
+		"ramp_wood": Color("a5743e"), "ramp_edge": Color("3a2410"), "plank": Color("8a6038"),
+		"grid_line": Color(1, 1, 1, 0.55), "bg_dark": 0.18, "tufts": true,
+		"decor": "forest", "decor_count": 48, "deck_snow": false, "roof_pines": true,
+	},
+	# Red rock canyon at sunset.
+	"sunset": {
+		"track": Color("c05a34"), "track_dark": Color("a24826"), "verge": Color("d88a5a"),
+		"track_specks": [Color("a24826"), Color("b0502c"), Color("d47048"), Color("8e3e22"), Color("e08a5e")],
+		"verge_specks": [Color("e8a070"), Color("c47448"), Color("b0603a")],
+		"barrier_dark": Color("2e140a"), "barrier": Color("5a3a2a"), "barrier_top": Color("8a5e44"),
+		"curb_a": Color("fff0dc"), "curb_b": Color("6a2a8a"),
+		"roof": Color("8a3e26"), "roof_top": Color("a24e30"), "roof_cap": Color("c46a3e"),
+		"ramp_wood": Color("7a4a2a"), "ramp_edge": Color("2e1608"), "plank": Color("7a5034"),
+		"grid_line": Color(1, 0.95, 0.85, 0.6), "bg_dark": 0.14, "tufts": false,
+		"decor": "boulders", "decor_count": 30, "deck_snow": false, "roof_pines": false,
 	},
 }
 
@@ -116,9 +158,9 @@ func _draw_background(view: Rect2) -> void:
 		draw_circle(p, _rng.randf_range(10.0, 40.0), c)
 	for i in 1800:
 		var p := Vector2(_rng.randf_range(0, view.size.x), _rng.randf_range(0, view.size.y))
-		var c := bg.lightened(0.18) if _rng.randf() < 0.5 else bg.darkened(0.22 if track.theme == "dirt" else 0.08)
+		var c := bg.lightened(0.18) if _rng.randf() < 0.5 else bg.darkened(pal["bg_dark"])
 		draw_rect(Rect2(p, Vector2(2, 2)), c)
-		if track.theme == "dirt" and _rng.randf() < 0.15:
+		if pal["tufts"] and _rng.randf() < 0.15:
 			draw_line(p, p + Vector2(_rng.randf_range(-2, 2), -4), c.lightened(0.1), 1.0)
 
 
@@ -156,8 +198,8 @@ func _draw_ramps() -> void:
 		var lip: float = r["s_lip"]
 		var rise: float = r["len"]
 		var steps := int(rise / 6.0)
-		var wood := Color("9b6a3c") if track.theme == "dirt" else Color("dfe8f0")
-		var edge := Color("4a2e16") if track.theme == "dirt" else Color("7d93ab")
+		var wood: Color = pal["ramp_wood"]
+		var edge: Color = pal["ramp_edge"]
 		for k in steps:
 			var s0 := lip - rise + k * rise / steps
 			var s1 := lip - rise + (k + 1) * rise / steps
@@ -340,7 +382,7 @@ func _draw_start_line() -> void:
 		var side := Vector2(-fwd.y, fwd.x)
 		var c1 := gp + fwd * 14.0 + side * 9.0
 		var c2 := gp + fwd * 14.0 - side * 9.0
-		var lc := Color(1, 1, 1, 0.6) if track.theme == "dirt" else Color(0.2, 0.3, 0.45, 0.6)
+		var lc: Color = pal["grid_line"]
 		draw_line(c1, c2, lc, 2.0)
 		draw_line(c1, c1 - fwd * 8.0, lc, 2.0)
 		draw_line(c2, c2 - fwd * 8.0, lc, 2.0)
@@ -354,15 +396,31 @@ func _draw_decor() -> void:
 	var placed := 0
 	var tries := 0
 	var clearance := track.wall_distance() + 16.0
-	var target := 26 if track.theme == "dirt" else 34
-	while placed < target and tries < 800:
+	var target: int = pal["decor_count"]
+	var kind: String = pal["decor"]
+	while placed < target and tries < 1200:
 		tries += 1
 		var p := Vector2(_rng.randf_range(30, 1250), _rng.randf_range(50, 700))
 		if _near_track(p, clearance):
 			continue
 		placed += 1
-		if track.theme == "snow":
+		if kind == "snowy_pines":
 			_draw_pine(p, _rng.randf_range(0.8, 1.3))
+		elif kind == "forest":
+			if _rng.randf() < 0.8:
+				_draw_pine(p, _rng.randf_range(0.9, 1.5))
+			else:
+				_draw_logs(p)
+		elif kind == "cacti":
+			if _rng.randf() < 0.55:
+				_draw_cactus(p, _rng.randf_range(0.8, 1.3))
+			else:
+				_draw_rock(p, _rng.randf_range(5.0, 11.0), Color("d8cdb8"))
+		elif kind == "boulders":
+			if _rng.randf() < 0.7:
+				_draw_rock(p, _rng.randf_range(7.0, 16.0), Color("9a4a2e"))
+			else:
+				_draw_shrub(p)
 		elif _rng.randf() < 0.55:
 			for k in 3:
 				var o := p + Vector2(k * 7.0 - 7.0, 0)
@@ -390,8 +448,52 @@ func _draw_pine(p: Vector2, sc: float) -> void:
 	for k in 3:
 		var r := (10.0 - k * 3.0) * sc
 		draw_circle(p - Vector2(0, k * 3.0) * sc, r, Color("2f5a3c").darkened(0.1 * (2 - k)))
+	if pal["decor"] == "forest":
+		draw_circle(p - Vector2(2, 8) * sc, 2.0 * sc, Color("5e8a4a"))   # sunlit tip
+		return
 	draw_circle(p - Vector2(2, 8) * sc, 2.5 * sc, Color("f4f8fb"))
 	draw_circle(p + Vector2(3, -2) * sc, 2.0 * sc, Color("e6eef4"))
+
+
+## Saguaro: a trunk with two arms, with a shadow and a light edge.
+func _draw_cactus(p: Vector2, sc: float) -> void:
+	var green := Color("4f8a46")
+	var dark := Color("3a6a34")
+	draw_circle(p + Vector2(6, 6) * sc, 7.0 * sc, Color(0, 0, 0, 0.18))
+	draw_line(p + Vector2(0, 8) * sc, p + Vector2(0, -12) * sc, dark, 7.0 * sc)
+	draw_line(p + Vector2(-1, 8) * sc, p + Vector2(-1, -12) * sc, green, 5.0 * sc)
+	for side: float in [-1.0, 1.0]:
+		var elbow := p + Vector2(7 * side, 0) * sc
+		draw_line(p + Vector2(0, 2) * sc, elbow, dark, 5.0 * sc)
+		draw_line(elbow, elbow + Vector2(0, -8 - 2 * side) * sc, dark, 5.0 * sc)
+		draw_line(elbow + Vector2(-0.5, 0) * sc, elbow + Vector2(-0.5, -8 - 2 * side) * sc, green, 3.0 * sc)
+	draw_circle(p + Vector2(-1, -12) * sc, 2.5 * sc, green)
+
+
+func _draw_rock(p: Vector2, r: float, col: Color) -> void:
+	draw_circle(p + Vector2(r * 0.35, r * 0.4), r, Color(0, 0, 0, 0.22))
+	_blob(p, r, col.darkened(0.15), 0.25)
+	draw_circle(p - Vector2(r * 0.3, r * 0.3), r * 0.45, col.lightened(0.15))
+
+
+func _draw_shrub(p: Vector2) -> void:
+	for k in 4:
+		var o := Vector2(_rng.randf_range(-5, 5), _rng.randf_range(-4, 4))
+		draw_circle(p + o, _rng.randf_range(3.0, 5.0), Color("6a7a3a").darkened(_rng.randf_range(0.0, 0.3)))
+
+
+## A stack of cut logs, ends facing the camera.
+func _draw_logs(p: Vector2) -> void:
+	draw_rect(Rect2(p + Vector2(-11, -3), Vector2(26, 12)), Color(0, 0, 0, 0.2))
+	for k in 3:
+		var c := p + Vector2((k - 1) * 8.0, 0)
+		draw_circle(c, 4.5, Color("6a4424"))
+		draw_circle(c, 3.2, Color("d8b07a"))
+		draw_circle(c, 1.0, Color("a07a4a"))
+	for k in 2:
+		var c := p + Vector2((k - 0.5) * 8.0, -6)
+		draw_circle(c, 4.5, Color("6a4424"))
+		draw_circle(c, 3.2, Color("d8b07a"))
 
 
 # ==========================================================================
@@ -429,7 +531,7 @@ func _deck_runs() -> Array[PackedInt32Array]:
 
 func _draw_decks() -> void:
 	var hw := track.half_width + 4.0
-	var plank := Color("8d6a44") if track.theme == "dirt" else Color("7d6650")
+	var plank: Color = pal["plank"]
 	for run in _deck_runs():
 		# Pillars hanging below the deck edges (drawn first, deck covers their tops).
 		for k in range(0, run.size(), 9):
@@ -469,7 +571,7 @@ func _draw_decks() -> void:
 			draw_polyline(rail, Color("b8874f"), 2.0)
 			for k in range(0, rail.size(), 4):
 				draw_rect(Rect2(rail[k] - Vector2(2.5, 2.5), Vector2(5, 5)), Color("2e1d0f"))
-		if track.theme == "snow":
+		if pal["deck_snow"]:
 			for side: float in [-1.0, 1.0]:
 				var drift := PackedVector2Array()
 				for i in run:
@@ -533,7 +635,7 @@ func _draw_tunnel(s0: float, s1: float) -> void:
 		var p := track.point_at(s) + track.normal_at(s) * _rng.randf_range(-roof_hw * 0.85, roof_hw * 0.85)
 		var c := roof.darkened(0.25) if _rng.randf() < 0.6 else roof.lightened(0.2)
 		draw_circle(p, _rng.randf_range(2.0, 5.0), c)
-	if track.theme == "snow":
+	if pal["roof_pines"]:
 		for k in 6:
 			var s := s0 + track.ds * span * (0.15 + 0.7 * _rng.randf())
 			_draw_pine(track.point_at(s) + track.normal_at(s) * _rng.randf_range(-roof_hw * 0.6, roof_hw * 0.6), 0.8)

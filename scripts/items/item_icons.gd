@@ -99,28 +99,36 @@ static func _oil(ci: CanvasItem, c: Vector2, s: float) -> void:
 	var sheen := [Color(1.0, 0.4, 0.8, 0.8), Color(0.3, 0.85, 1.0, 0.8), Color(0.5, 1.0, 0.5, 0.75)]
 	for i in sheen.size():
 		ci.draw_arc(c + Vector2(s * 0.02, s * 0.3), s * (0.17 + 0.055 * i), PI * 0.08, PI * 0.42, 12, sheen[i], maxf(s * 0.03, 1.3), true)
-	# Drop: round bottom, pointed top.
-	var drop := PackedVector2Array()
-	var dc := c + Vector2(0, s * 0.0)
+	# Drop: round bottom, pointed top, with a darker right side for roundness.
+	var dc := c
 	var r := s * 0.25
-	for i in 25:
-		var a := lerpf(-0.2 * PI, 1.2 * PI, i / 24.0)
-		drop.append(dc + Vector2(cos(a), sin(a)) * r)
-	drop.append(dc + Vector2(0, -s * 0.47))
+	var shapes := oil_drop_shapes(c, s)
+	var drop: PackedVector2Array = shapes[0]
 	ci.draw_colored_polygon(drop, Color("3b2d63"))
-	# Darker right side for roundness.
-	var shade := PackedVector2Array([dc + Vector2(0, -s * 0.47)])
-	for i in 13:
-		var a := lerpf(-0.2 * PI, 0.55 * PI, i / 12.0)
-		shade.append(dc + Vector2(cos(a), sin(a)) * r)
-	shade.append(dc + Vector2(0, r))
-	ci.draw_colored_polygon(shade, Color("24193f"))
+	ci.draw_colored_polygon(shapes[1], Color("24193f"))
 	var dclosed := drop.duplicate()
 	dclosed.append(drop[0])
 	ci.draw_polyline(dclosed, rim, lw, true)
 	# Gloss.
 	ci.draw_colored_polygon(_ellipse(dc + Vector2(-r * 0.42, -r * 0.1), Vector2(r * 0.15, r * 0.36), 16), Color(1, 1, 1, 0.9))
 	ci.draw_circle(dc + Vector2(-r * 0.4, r * 0.55), r * 0.09, Color(1, 1, 1, 0.6))
+
+
+## The oil icon's drop outline and its shaded right half, centred on `c`.
+static func oil_drop_shapes(c: Vector2, s: float) -> Array[PackedVector2Array]:
+	var r := s * 0.25
+	var tip := c + Vector2(0, -s * 0.47)
+	var drop := PackedVector2Array()
+	for i in 25:
+		var a := lerpf(-0.2 * PI, 1.2 * PI, i / 24.0)
+		drop.append(c + Vector2(cos(a), sin(a)) * r)
+	drop.append(tip)
+	var shade := PackedVector2Array([tip])
+	# Down the right side to the very bottom, then straight back up to the tip.
+	for i in 13:
+		var a := lerpf(-0.2 * PI, 0.5 * PI, i / 12.0)
+		shade.append(c + Vector2(cos(a), sin(a)) * r)
+	return [drop, shade]
 
 
 ## Silver rocket with red nose and fins, a porthole and an exhaust flame,

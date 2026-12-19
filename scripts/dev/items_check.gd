@@ -21,6 +21,7 @@ func _run() -> void:
 	check(_flight() == true, "rocket flight section ran to the end")
 	check(_codec() == true, "codec section ran to the end")
 	check(_car_items() == true, "car item section ran to the end")
+	check(_icon_shapes() == true, "icon shape section ran to the end")
 	print("[items_check] %d checks, %d failed" % [_count, _fails])
 	print("[items_check] ", "PASS" if _fails == 0 else "FAIL")
 	quit(0 if _fails == 0 else 1)
@@ -288,4 +289,18 @@ func _car_items() -> bool:
 		c.physics_step(1.0 / 60.0, TrackData.Surface.DIRT)
 	check(c.spun_time == 0.0 and c.take_hit() == "spun", "after the spin and a short grace, it can be hit again")
 	c.free()
+	return true
+
+
+## Filled shapes must not cross themselves, or Godot can't split them into
+## triangles and drops them (with an error) at some sizes.
+func _icon_shapes() -> bool:
+	var bad: Array[String] = []
+	for i in range(80, 801):
+		var size := i / 10.0
+		var shapes := ItemIcons.oil_drop_shapes(Vector2(640.37, 360.81), size)
+		for k in shapes.size():
+			if Geometry2D.triangulate_polygon(shapes[k]).is_empty():
+				bad.append("%s at %.1f" % [["drop", "shade"][k], size])
+	check(bad.is_empty(), "oil icon shapes split into triangles at every size (%d bad: %s)" % [bad.size(), ", ".join(bad.slice(0, 4))])
 	return true

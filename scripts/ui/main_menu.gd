@@ -15,6 +15,7 @@ var _track_btn: Button
 var _laps_btn: Button
 var _sound_btn: Button
 var _desc: Label
+var _thumb: TrackThumb
 var _play1: Button
 var _play2: Button
 var _online_btn: Button
@@ -38,7 +39,6 @@ func _ready() -> void:
 
 	var panel := PanelContainer.new()
 	panel.add_theme_stylebox_override("panel", UIStyle.panel_box())
-	panel.custom_minimum_size = Vector2(440, 0)
 	panel.set_anchors_preset(Control.PRESET_CENTER)
 	add_child(panel)
 	var box := VBoxContainer.new()
@@ -49,18 +49,36 @@ func _ready() -> void:
 	box.add_child(UIStyle.label("retro off-road arcade racing", 15, Color("d8c3a0")))
 	box.add_child(HSeparator.new())
 
-	_play1 = _button(box, "PLAY 1P  vs 3 CPU", func() -> void: play_requested.emit(1))
-	_play2 = _button(box, "PLAY 2P  vs 2 CPU", func() -> void: play_requested.emit(2))
-	_online_btn = _button(box, "PLAY ONLINE", func() -> void: online_requested.emit())
+	# Two columns: what to do on the left, the track being picked on the right
+	# (with a little map of it, since this panel hides the track behind).
+	var cols := HBoxContainer.new()
+	cols.add_theme_constant_override("separation", 18)
+	box.add_child(cols)
+	var left := VBoxContainer.new()
+	left.add_theme_constant_override("separation", 10)
+	left.custom_minimum_size = Vector2(300, 0)
+	cols.add_child(left)
+	var right := VBoxContainer.new()
+	right.add_theme_constant_override("separation", 8)
+	cols.add_child(right)
+
+	_play1 = _button(left, "PLAY 1P  vs 3 CPU", func() -> void: play_requested.emit(1))
+	_play2 = _button(left, "PLAY 2P  vs 2 CPU", func() -> void: play_requested.emit(2))
+	_online_btn = _button(left, "PLAY ONLINE", func() -> void: online_requested.emit())
 	_online_btn.visible = false
-	_track_btn = _button(box, "", _cycle_track)
+	_laps_btn = _button(left, "", _cycle_laps)
+	_controls_btn = _button(left, "", _cycle_controls)
+	_sound_btn = _button(left, "", _toggle_sound)
+
+	_track_btn = _button(right, "", _cycle_track)
+	_thumb = TrackThumb.new()
+	_thumb.custom_minimum_size = Vector2(352, 198)
+	_thumb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	right.add_child(_thumb)
 	_desc = UIStyle.label("", 13, Color("bfae8f"))
 	_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_desc.custom_minimum_size = Vector2(400, 36)
-	box.add_child(_desc)
-	_laps_btn = _button(box, "", _cycle_laps)
-	_controls_btn = _button(box, "", _cycle_controls)
-	_sound_btn = _button(box, "", _toggle_sound)
+	_desc.custom_minimum_size = Vector2(352, 36)
+	right.add_child(_desc)
 
 	box.add_child(HSeparator.new())
 	_help = UIStyle.label(KEYS_HELP, 13, Color("d8c3a0"))
@@ -142,6 +160,7 @@ func _refresh() -> void:
 	_track_btn.text = "TRACK:  %s  >" % track_names[track_index]
 	var t := TrackData.load_from_file(GameConfig.TRACKS[track_index])
 	_desc.text = t.description
+	_thumb.show_track(t)
 	_laps_btn.text = "LAPS:  %d  >" % laps
 	_controls_btn.text = "CONTROLS:  %s  >" % GameSettings.controls.to_upper()
 	_sound_btn.text = "SOUND:  %s" % ("OFF" if GameSettings.muted else "ON")
