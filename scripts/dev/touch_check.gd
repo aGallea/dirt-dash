@@ -48,6 +48,9 @@ func _steer_math() -> void:
 	check(half > 0.12 and half < 0.3, "slide: gentle near the middle (half slide = %.2f)" % half)
 	check(TouchSteer.slide_steer(full * 0.25) < 0.08, "slide: small corrections stay small (quarter = %.2f)" % TouchSteer.slide_steer(full * 0.25))
 	check(TouchSteer.slide_steer(full * 0.6) > half, "slide: more slide, more steer")
+	check(TouchSteer.stick_steer(Vector2.from_angle(deg_to_rad(15)), 0.0) > 0.95, "stick: full lock by ~15 deg off (small corrections settle fast)")
+	var s5 := TouchSteer.stick_steer(Vector2.from_angle(deg_to_rad(5)), 0.0)
+	check(s5 > 0.25 and s5 < 0.45, "stick: 5 deg off steers gently (got %.2f)" % s5)
 	check(TouchSteer.stick_steer(Vector2(0.1, 0.1), 0.0) == 0.0, "stick dead zone")
 	check(is_equal_approx(TouchSteer.stick_steer(Vector2(1, 0), 0.0), 0.0), "stick ahead")
 	check(TouchSteer.stick_steer(Vector2(0, 1), 0.0) > 0.99, "stick screen-down from heading right = turn right")
@@ -155,13 +158,38 @@ func _controls() -> bool:
 	_touch(tc, 4, start, false)
 	check(tc.wheel_swept == 0.0 and not tc.steering_held, "wheel springs back on release")
 
-	# Stick: push to the right edge.
+	# Stick floats: it centres wherever the thumb lands, so there is no
+	# middle to find.
 	tc.steer_mode = "stick"
-	_touch(tc, 5, c, true)
-	_drag(tc, 5, c + Vector2(steer.size.x, 0))
-	check(absf(tc.stick.x - 1.0) < 0.01 and absf(tc.stick.y) < 0.01, "stick full right (got %s)" % tc.stick)
-	_touch(tc, 5, c + Vector2(steer.size.x, 0), false)
-	check(tc.stick == Vector2.ZERO, "stick re-centres on release")
+	var rad := steer.size.x * 0.5
+	var land := c + Vector2(-30, 25)
+	_touch(tc, 5, land, true)
+	check(tc.steering_held and tc.stick == Vector2.ZERO, "stick: landing off-centre doesn't steer (got %s)" % tc.stick)
+	check(tc.stick_origin == land, "stick: drawn under the thumb")
+	_drag(tc, 5, land + Vector2(rad * 0.5, 0))
+	check(absf(tc.stick.x - 0.5) < 0.01, "stick: half push right (got %s)" % tc.stick)
+	# Pushing past the edge drags the stick along...
+	_drag(tc, 5, land + Vector2(rad * 3.0, 0))
+	check(absf(tc.stick.x - 1.0) < 0.01, "stick: full right (got %s)" % tc.stick)
+	# ...so moving back points the other way at once.
+	_drag(tc, 5, land + Vector2(rad * 1.5, 0))
+	check(absf(tc.stick.x + 0.5) < 0.01, "stick follows the thumb: coming back points left at once (got %s)" % tc.stick)
+	_touch(tc, 5, land, false)
+	check(tc.stick == Vector2.ZERO and not tc.steering_held, "stick re-centres on release")
+	# Anywhere on the left side of the screen grabs the stick.
+	var anywhere := Vector2(view.position.x + view.size.x * 0.3, view.position.y + view.size.y * 0.35)
+	_touch(tc, 5, anywhere, true)
+	check(tc.steering_held and tc.stick_origin == anywhere, "stick: thumb can land anywhere on the left")
+	_touch(tc, 5, anywhere, false)
+	# ...but not the menu buttons, and not the right-hand pedals.
+	var menus := [0]
+	tc.menu_pressed.connect(func() -> void: menus[0] += 1)
+	_touch(tc, 5, (r["menu"] as Rect2).get_center(), true)
+	check(menus[0] == 1 and not tc.steering_held, "menu button still works")
+	_touch(tc, 5, (r["menu"] as Rect2).get_center(), false)
+	_touch(tc, 5, gas.get_center(), true)
+	check(not tc.steering_held and tc.throttle == 1.0, "right side is still the pedals")
+	_touch(tc, 5, gas.get_center(), false)
 
 	# Phones start in touch mode; the first touch must still be reported (fullscreen).
 	var tc2 := TouchControls.new()
@@ -208,6 +236,17 @@ func _settings() -> bool:
 	GameSettings.muted = false
 	GameSettings.load_from(path)
 	check(GameSettings.controls == "stick" and GameSettings.muted, "settings round-trip")
+	GameSettings.controls = "wheel"
+	GameSettings.save_to(path)
+	GameSettings.controls = "stick"
+	GameSettings.load_from(path)
+	check(GameSettings.controls == "wheel", "choosing the wheel again is remembered")
+	# Saves from before point-to-go made "wheel" the stored default: start them on the stick.
+	var old_cfg := ConfigFile.new()
+	old_cfg.set_value("settings", "controls", "wheel")
+	old_cfg.save(path)
+	GameSettings.load_from(path)
+	check(GameSettings.controls == "stick", "old saved wheel moves to the new stick default (got %s)" % GameSettings.controls)
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 	GameSettings.controls = "wheel"
 	GameSettings.muted = false
@@ -308,8 +347,10 @@ func _menu() -> bool:
 	check(not menu._play2.visible, "2P hidden in touch mode")
 	check(menu._play1.custom_minimum_size.y >= 56.0, "touch buttons are tall")
 	check("GAS" in menu._help.text, "touch help text")
+	check("slide" in menu._help.text, "wheel help says slide")
 	menu._controls_btn.pressed.emit()
 	check(GameSettings.controls == "stick" and menu._controls_btn.text == "CONTROLS:  STICK  >", "controls cycle to stick")
+	check("push" in menu._help.text, "stick help says push where you want to go (got '%s')" % menu._help.text)
 	menu._controls_btn.pressed.emit()
 	check(GameSettings.controls == "wheel", "controls cycle back to wheel")
 	check(not menu._ios_hint.visible, "no iPhone hint off iOS")

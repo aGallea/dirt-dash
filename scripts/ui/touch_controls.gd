@@ -1,7 +1,7 @@
 class_name TouchControls
 extends Control
-## On-screen controls for phones: a steering wheel or stick under the left
-## thumb, GAS / BRAKE / NITRO under the right, menu + mute top-left.
+## On-screen controls for phones: a floating stick (point where to go) or a
+## slide wheel under the left thumb, GAS / BRAKE / NITRO under the right, menu + mute top-left.
 ##
 ## Each control belongs to the finger (touch index) that pressed it until that
 ## finger lifts, so a thumb sliding off GAS keeps the throttle down. Read the
@@ -24,14 +24,17 @@ static var _touched: bool = false
 static func reset_first_touch() -> void:
 	_touched = false
 
-## "wheel" or "stick".
-var steer_mode: String = "wheel"
+## "stick" or "wheel".
+var steer_mode: String = "stick"
 ## +1 gas, -1 brake/reverse, 0 none or both.
 var throttle: float = 0.0
 ## Wheel rotation from centre in radians (clockwise positive); 0 when released.
 var wheel_swept: float = 0.0
 ## Stick deflection, -1..1 per axis in screen space; zero when released.
 var stick: Vector2 = Vector2.ZERO
+## Where the stick is centred: where the thumb landed (it follows a thumb
+## pushed past its edge). Only meaningful while `steering_held`.
+var stick_origin: Vector2 = Vector2.ZERO
 var nitro: bool = false
 var steering_held: bool = false
 ## Drawn on the mute button; set by whoever owns the sound setting.
@@ -123,16 +126,17 @@ func _input(event: InputEvent) -> void:
 func _press(index: int, pos: Vector2) -> void:
 	var r := layout_rects(UIStyle.visible_rect(self))
 	var steer: Rect2 = r["steer"]
-	if not _owner.has("steer") and pos.distance_to(steer.get_center()) <= steer.size.x * 0.65:
+	if r["menu"].grow(8.0).has_point(pos):
+		menu_pressed.emit()
+	elif r["mute"].grow(8.0).has_point(pos):
+		mute_pressed.emit()
+	elif not _owner.has("steer") and _in_steer_zone(pos):
 		_owner["steer"] = index
 		steering_held = true
 		_slide_anchor = pos.x
 		wheel_swept = 0.0
-		_set_stick(pos, steer)
-	elif r["menu"].grow(8.0).has_point(pos):
-		menu_pressed.emit()
-	elif r["mute"].grow(8.0).has_point(pos):
-		mute_pressed.emit()
+		stick_origin = pos
+		stick = Vector2.ZERO
 	else:
 		for key in ["gas", "brake", "nitro"]:
 			if not _owner.has(key) and (r[key] as Rect2).grow(10.0).has_point(pos):
@@ -168,8 +172,21 @@ func _drag_to(index: int, pos: Vector2) -> void:
 	queue_redraw()
 
 
+## The left side of the screen steers: the thumb can land anywhere there.
+func _in_steer_zone(pos: Vector2) -> bool:
+	var view := UIStyle.visible_rect(self)
+	return pos.x < view.position.x + view.size.x * 0.4
+
+
+## Stick deflection from where the thumb landed; pushed past the edge, the
+## stick is dragged along so it never runs out.
 func _set_stick(pos: Vector2, steer: Rect2) -> void:
-	stick = ((pos - steer.get_center()) / (steer.size.x * 0.5)).limit_length(1.0)
+	var rad := steer.size.x * 0.5
+	var v := pos - stick_origin
+	if v.length() > rad:
+		stick_origin = pos - v.normalized() * rad
+		v = pos - stick_origin
+	stick = v / rad
 
 
 func _update_outputs() -> void:
@@ -217,7 +234,7 @@ func _draw_wheel(rect: Rect2) -> void:
 
 
 func _draw_stick(rect: Rect2) -> void:
-	var c := rect.get_center()
+	var c := stick_origin if steering_held else rect.get_center()
 	var rad := rect.size.x * 0.5
 	draw_circle(c, rad, Color(0, 0, 0, 0.35))
 	draw_arc(c, rad - 3.0, 0.0, TAU, 48, RIM_COLOR.darkened(0.3), 4.0)
