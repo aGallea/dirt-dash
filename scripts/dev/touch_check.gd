@@ -19,6 +19,7 @@ func _run() -> void:
 	check(await _driving() == true, "driving section ran to the end")
 	check(await _menu() == true, "menu section ran to the end")
 	check(_web_app() == true, "web app section ran to the end")
+	check(await _keypad() == true, "keypad section ran to the end")
 	print("[touch_check] %d checks, %d failed" % [_count, _fails])
 	print("[touch_check] ", "PASS" if _fails == 0 else "FAIL")
 	quit(0 if _fails == 0 else 1)
@@ -326,4 +327,77 @@ func _web_app() -> bool:
 	check(ProjectSettings.get_setting("application/config/icon", "") == "res://icons/icon_512.png", "project icon (iPhone home screen) is the game icon")
 	check(not WebShell.is_standalone(), "not standalone off the web")
 	WebShell.request_fullscreen(root)   # no-op off the web; must not error
+	return true
+
+
+## Phones: the browser keyboard can't open over the game, so name and room
+## code are typed on an in-game keypad.
+func _keypad() -> bool:
+	var edit := LineEdit.new()
+	edit.max_length = 4
+	root.add_child(edit)
+	var changes: Array[String] = []
+	edit.text_changed.connect(func(t: String) -> void: changes.append(t))
+	var pad := KeyPad.new()
+	root.add_child(pad)
+	await process_frame
+	check(not pad.visible, "keypad starts hidden")
+	pad.open(edit, "Your name")
+	check(pad.visible and pad.mouse_filter == Control.MOUSE_FILTER_STOP, "open keypad shows and blocks taps below")
+	pad.press("A")
+	check(edit.text == "A", "first letter is a capital (got '%s')" % edit.text)
+	pad.press("B")
+	check(edit.text == "Ab", "then lower case (got '%s')" % edit.text)
+	pad.press("SHIFT")
+	pad.press("C")
+	check(edit.text == "AbC", "shift gives one capital (got '%s')" % edit.text)
+	pad.press("D")
+	pad.press("E")
+	check(edit.text == "AbCd", "stops at the field's max length (got '%s')" % edit.text)
+	check(changes.size() > 0 and changes[-1] == edit.text, "edits report text_changed")
+	pad.press("BACK")
+	check(edit.text == "AbC" and edit.caret_column == 3, "backspace removes the last letter")
+	pad.press("SPACE")
+	check(edit.text == "AbC ", "space types a space")
+	check(pad.preview_text().begins_with("AbC "), "keypad shows what is typed (got '%s')" % pad.preview_text())
+	pad.press("DONE")
+	check(not pad.visible and pad.mouse_filter == Control.MOUSE_FILTER_IGNORE, "DONE closes the keypad")
+
+	edit.text = ""
+	pad.open(edit, "Room code", "ABC")
+	pad.press("A")
+	pad.press("Z")
+	pad.press("7")
+	pad.press("SPACE")
+	pad.press("C")
+	check(edit.text == "AC", "code keypad types only allowed letters (got '%s')" % edit.text)
+	check(not pad.key_enabled("Z") and pad.key_enabled("B"), "letters a code can't hold are greyed out")
+	pad.press("DONE")
+	pad.queue_free()
+	edit.queue_free()
+
+	# The online menu opens the keypad when a field is tapped in touch mode.
+	var menu := OnlineMenu.new()
+	root.add_child(menu)
+	await process_frame
+	menu.apply_touch_mode()
+	check(not menu._name_edit.virtual_keyboard_enabled, "touch mode: no browser keyboard request")
+	var tap := InputEventMouseButton.new()
+	tap.button_index = MOUSE_BUTTON_LEFT
+	tap.pressed = true
+	menu._name_edit.gui_input.emit(tap)
+	# Opening on touch-down would let the same tap land on the key that
+	# appears under the finger.
+	check(not menu._keypad.visible, "keypad waits for the finger to lift")
+	tap.pressed = false
+	menu._name_edit.gui_input.emit(tap)
+	check(menu._keypad.visible and menu._keypad.target == menu._name_edit, "tapping the name opens the keypad")
+	menu._keypad.press("DONE")
+	menu._code_edit.gui_input.emit(tap)
+	check(menu._keypad.visible and menu._keypad.target == menu._code_edit, "tapping the code opens the keypad")
+	menu._keypad.press("X")
+	check(menu._code_edit.text == "X", "code typed on the keypad")
+	check(not menu._keypad.key_enabled("I"), "code keypad greys out letters codes never use")
+	menu._keypad.press("DONE")
+	menu.queue_free()
 	return true
