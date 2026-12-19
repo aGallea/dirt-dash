@@ -129,7 +129,7 @@ static func rocket_step(r: Dictionary, target: Variant, track: TrackData, dt: fl
 	var s: float = proj["s"]
 	var aim: Vector2
 	var same_road := target_s < 0.0 or absf(track.arc_delta(s, target_s)) < ROCKET_HOME * 1.5
-	if target != null and same_road and pos.distance_to(target) < ROCKET_HOME:
+	if target != null and same_road and pos.distance_to(target) < ROCKET_HOME and _clear_line(track, pos, target, proj["index"]):
 		aim = target
 	else:
 		# Down the track, drifting back toward the middle.
@@ -139,6 +139,17 @@ static func rocket_step(r: Dictionary, target: Variant, track: TrackData, dt: fl
 	r["angle"] = ang
 	r["pos"] = pos + Vector2.from_angle(ang) * ROCKET_SPEED * dt
 	r["s"] = s
+
+
+## True when the straight line from `a` to `b` stays on the road: round a
+## hairpin it cuts across the inside, and a rocket homing along it would
+## fly into the barrier.
+static func _clear_line(track: TrackData, a: Vector2, b: Vector2, hint: int) -> bool:
+	for f: float in [0.25, 0.5, 0.75]:
+		var proj := track.project(a.lerp(b, f), hint)
+		if absf(float(proj["lateral"])) > track.wall_distance_at(float(proj["s"])) - 8.0:
+			return false
+	return true
 
 
 static func rocket_hits_wall(r: Dictionary, track: TrackData) -> bool:

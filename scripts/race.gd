@@ -212,6 +212,7 @@ func _spawn_car(i: int, human: bool, pnum: int, grid_pos: int) -> Car:
 	var car: Car = CarScene.instantiate()
 	_car_layer.add_child(car)
 	car.setup(i, human, pnum)
+	car.apply_track_physics(track.physics)
 	var slot := track.grid_slot(grid_pos)
 	car.position = slot["pos"]
 	car.rotation = slot["heading"]
@@ -613,7 +614,8 @@ func _spawn_burst(pos: Vector2, col: Color, amount: int, spd: float, life: float
 func _on_car_landed(car: Car, impact: float) -> void:
 	if impact < 60.0:
 		return
-	var col := Color(0.95, 0.97, 1.0) if track.theme == "snow" else Color(0.75, 0.55, 0.35)
+	var pal: Dictionary = TrackRenderer.PALETTES.get(track.theme, TrackRenderer.PALETTES["dirt"])
+	var col := Color(0.95, 0.97, 1.0) if track.theme == "snow" else (pal["track"] as Color).lightened(0.2)
 	_spawn_burst(car.global_position, col, int(clampf(impact / 12.0, 8.0, 28.0)), 60.0 + impact * 0.35, 0.6)
 	if attract_mode:
 		return

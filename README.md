@@ -20,6 +20,10 @@ a **shield** or a **nitro refill**.
 | ![Red Canyon](docs/race_red_canyon.png) | ![Switchback Ridge](docs/race_switchback.png) |
 | **Overpass Eight** | **Frostbite Pass** |
 | ![Overpass Eight](docs/race_overpass_eight.png) | ![Frostbite Pass](docs/race_frostbite_pass.png) |
+| **Desert Serpent** | **Lumberjack Loop** |
+| ![Desert Serpent](docs/race_desert_serpent.png) | ![Lumberjack Loop](docs/race_lumberjack_loop.png) |
+| **Glacier Gauntlet** | **Canyon Coaster** |
+| ![Glacier Gauntlet](docs/race_glacier_gauntlet.png) | ![Canyon Coaster](docs/race_canyon_coaster.png) |
 
 | Menu | Results |
 |---|---|
@@ -27,12 +31,18 @@ a **shield** or a **nitro refill**.
 
 ### Tracks
 
-| Track | Theme | Features |
-|---|---|---|
-| **Red Canyon** | dirt | Fast sweepers, a canyon dip with a mud bog, two hills and a jump |
-| **Switchback Ridge** | dirt | Three stacked hairpins, a jump on the start straight, hills |
-| **Overpass Eight** | dirt | Figure-8: over a wooden bridge, then under it. Two jumps and rolling hills |
-| **Frostbite Pass** | snow | Packed snow, glare-ice corners, a tunnel through the mountain, a kicker jump |
+| Track | Theme | Features | Handling |
+|---|---|---|---|
+| **Red Canyon** | dirt | Fast sweepers, a canyon dip with a mud bog, two hills and a jump | standard |
+| **Switchback Ridge** | dirt | Three stacked hairpins, a jump on the start straight, hills | standard |
+| **Overpass Eight** | dirt | Figure-8: over a wooden bridge, then under it. Two jumps and rolling hills | standard |
+| **Frostbite Pass** | snow | Packed snow, glare-ice corners, a tunnel through the mountain, a kicker jump | standard |
+| **Desert Serpent** | desert | A sand snake: four long rows, three hairpins, dune jumps and loose sand | loose: less grip, slides longer |
+| **Lumberjack Loop** | forest | A wide figure-8 with two log bridges: over the track twice, under it twice. A muddy creek | grippy |
+| **Glacier Gauntlet** | snow | A long ice tunnel, three switchbacks past a frozen lake, a jump on the top straight | faster top speed |
+| **Canyon Coaster** | sunset | Three jumps in a row, a rollercoaster climb and a deep hairpin | faster, quicker to accelerate |
+
+The menu shows a small map of the track you pick, since the menu covers the race behind it.
 
 ## Play in your browser
 
@@ -258,9 +268,10 @@ scripts/ main.gd         menu (with an attract-mode race behind it) -> race -> r
          net/            online: net_session.gd (room connection), race_link.gd (race <-> session),
                          net_codec.gd (binary messages), clock_sync.gd, snapshot_buffer.gd, bump_book.gd
          game_config.gd  track list, car colours, lap options
-         ui/             hud.gd, main_menu.gd, finish_screen.gd, ui_style.gd,
+         ui/             hud.gd, main_menu.gd, track_thumb.gd (menu track map), finish_screen.gd, ui_style.gd,
                          touch_controls.gd (on-screen wheel/stick + buttons), rotate_overlay.gd
          dev/track_check.gd  geometry validator
+         dev/track_preview.gd  renders one track to a PNG with its numbers (for designing tracks)
          dev/touch_check.gd  touch controls, steering, settings and menu checks
          dev/make_icons.gd   draws icons/ (home-screen and window icons)
          dev/audio_check.gd  sound checks
@@ -270,7 +281,8 @@ scripts/ main.gd         menu (with an attract-mode race behind it) -> race -> r
 assets/audio/            engine, skid and impact recordings (CC0, credits in its README)
 server/                  online rooms relay (Cloudflare Worker + Durable Object)
 icons/   icon_144.png, icon_180.png, icon_512.png (generated)
-tracks/  red_canyon.json, switchback_ridge.json, overpass_eight.json, frostbite_pass.json
+tracks/  red_canyon.json, switchback_ridge.json, overpass_eight.json, frostbite_pass.json,
+         desert_serpent.json, lumberjack_loop.json, glacier_gauntlet.json, canyon_coaster.json
 ```
 
 ## Adding a track
@@ -280,8 +292,17 @@ Copy a JSON file in `tracks/` and add its path to `GameConfig.TRACKS`. The field
 * `points`: closed-loop control points in screen pixels, listed in driving order. Point 0 is the
   start/finish line, so put it on a straight.
 * `half_width` and `verge_width`.
-* `theme`: `"dirt"` or `"snow"` (the palette), and `surface`: `"dirt"` or `"snow"` (grip of the
-  driving line).
+* `theme`: the look: `"dirt"`, `"snow"`, `"desert"`, `"forest"` or `"sunset"` (colours and
+  roadside decorations). `surface`: `"dirt"` or `"snow"` (grip of the driving line).
+* `physics` (optional): handling for this track, as multipliers of the car's normal values
+  (1.0 = unchanged, each clamped to 0.5..1.5). Keys: `grip`, `drift` (sideways friction while
+  sliding: lower means longer slides), `top_speed`, `accel`, `drag` and `steer`. Missing keys stay 1.0. Every car on the
+  track, human or AI, gets the same handling:
+
+```json
+"physics": {"grip": 0.85, "drift": 0.85, "top_speed": 0.97}
+```
+
 * `patches`: circles of `"mud"`, `"sand"` or `"ice"`.
 * `elevation`: a list of features. Each is anchored to a control point index (`at`, or
   `from`/`to`), with an optional `offset` / `offset_to` in pixels along the track:
@@ -301,6 +322,10 @@ Copy a JSON file in `tracks/` and add its path to `GameConfig.TRACKS`. The field
 * `bridge`: raises the road to `h` between the two anchors, with `ramp`-length approaches. It
   may cross over another part of the loop, and the barriers narrow onto the deck.
 * `tunnel`: covers the road between the anchors with a mountain.
+
+To see a track while you design it, render it to a picture (needs a display):
+`godot --path . --resolution 1280x720 -s res://scripts/dev/track_preview.gd -- tracks/my_track.json out.png`.
+It also prints the lap length, the tightest corner and the closest approach, with where they are.
 
 Then run `scripts/dev/track_check.gd`. It checks that no corner is tighter than the barrier
 offset and that separate parts of the loop aren't too close together. Bridges are allowed to

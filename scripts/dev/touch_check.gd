@@ -375,6 +375,20 @@ func _menu() -> bool:
 	menu._controls_btn.pressed.emit()
 	check(GameSettings.controls == "wheel", "controls cycle back to wheel")
 	check(not menu._ios_hint.visible, "no iPhone hint off iOS")
+	# The panel hides the track behind it, so it shows a map of the pick.
+	check(menu._thumb.track != null and menu._thumb.track.name == menu.track_names[menu.track_index], "menu shows a map of the chosen track")
+	menu._track_btn.pressed.emit()
+	check(menu._thumb.track.name == menu.track_names[1], "the map follows the track button (got %s)" % menu._thumb.track.name)
+	check(menu._thumb.size.x >= 300.0 and menu._thumb.size.y >= 160.0, "the map is big enough to read (%s)" % menu._thumb.size)
+	# Tallest case (touch buttons, ONLINE shown) still fits on the screen.
+	menu.set_online_available(true)
+	await process_frame
+	await process_frame
+	# The game's base screen (stretch "expand" only ever adds width to it).
+	var screen := Rect2(0, 0, ProjectSettings.get_setting("display/window/size/viewport_width"),
+			ProjectSettings.get_setting("display/window/size/viewport_height"))
+	var box := Rect2(UIStyle.center_in(screen, menu._panel.size), menu._panel.size)
+	check(screen.encloses(box), "touch menu fits on screen (%s in %s)" % [box, screen])
 	GameSettings.controls = saved
 	GameSettings.save_to()
 	menu.queue_free()

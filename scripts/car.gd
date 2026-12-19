@@ -176,6 +176,21 @@ func _make_dust(amount: int, lifetime: float, col: Color) -> CPUParticles2D:
 	return p
 
 
+var _base_handling: Array = []
+
+## Scales handling by a track's physics multipliers (TrackData.physics),
+## always from the car's own tuned values, so it never compounds.
+func apply_track_physics(ph: Dictionary) -> void:
+	if _base_handling.is_empty():
+		_base_handling = [grip_factor, drift_factor, max_speed, acceleration, rolling_drag, steer_speed]
+	grip_factor = _base_handling[0] * float(ph.get("grip", 1.0))
+	drift_factor = _base_handling[1] * float(ph.get("drift", 1.0))
+	max_speed = _base_handling[2] * float(ph.get("top_speed", 1.0))
+	acceleration = _base_handling[3] * float(ph.get("accel", 1.0))
+	rolling_drag = _base_handling[4] * float(ph.get("drag", 1.0))
+	steer_speed = _base_handling[5] * float(ph.get("steer", 1.0))
+
+
 func setup(index: int, human: bool, pnum: int) -> void:
 	car_index = index
 	body_color = GameConfig.CAR_COLORS[index]

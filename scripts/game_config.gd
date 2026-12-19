@@ -7,6 +7,10 @@ const TRACKS: Array[String] = [
 	"res://tracks/switchback_ridge.json",
 	"res://tracks/overpass_eight.json",
 	"res://tracks/frostbite_pass.json",
+	"res://tracks/desert_serpent.json",
+	"res://tracks/lumberjack_loop.json",
+	"res://tracks/glacier_gauntlet.json",
+	"res://tracks/canyon_coaster.json",
 ]
 
 const CAR_COLORS: Array[Color] = [
