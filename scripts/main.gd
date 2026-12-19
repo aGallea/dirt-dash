@@ -621,14 +621,16 @@ func _check_online_roster() -> bool:
 ## A computer car's nitro gets a quiet whoosh; yours stays full.
 func _check_boost_sound() -> bool:
 	_new_race(1, 1, false)
-	var amps := {}
+	var db := {}
+	var grab := func(kind: String, p: AudioStreamPlayer) -> void: db["last"] = p.volume_db
+	Sfx.oneshot_played.connect(grab)
 	for car in race.cars:
-		Sfx._voices.clear()
+		db.erase("last")
 		race._on_car_boosted(car)
-		amps[car.is_human] = Sfx._voices[-1]["amp"] if not Sfx._voices.is_empty() else 0.0
-	Sfx._voices.clear()
-	var ok: bool = amps.get(false, 1.0) <= amps.get(true, 0.0) * 0.35
-	print("[autotest] boost sound (yours %.2f, computer %.2f): %s" % [amps.get(true, 0.0), amps.get(false, 0.0), "ok" if ok else "FAIL"])
+		db[car.is_human] = db.get("last", 0.0)
+	Sfx.oneshot_played.disconnect(grab)
+	var ok: bool = db.get(false, 0.0) <= db.get(true, -80.0) - 9.0
+	print("[autotest] boost sound (yours %.1f dB, computer %.1f dB): %s" % [db.get(true, -80.0), db.get(false, 0.0), "ok" if ok else "FAIL"])
 	return ok
 
 
