@@ -11,6 +11,7 @@ signal leave_pressed
 signal back_pressed
 signal retry_pressed
 signal update_pressed
+signal share_pressed
 
 const FILL_STEPS: Array[int] = [0, 4, 8]
 const UNREACHABLE := "Can't reach online races — they may be full for today. Try again later."
@@ -25,6 +26,9 @@ var _code_edit: LineEdit
 var _create_btn: Button
 var _join_btn: Button
 var _code_label: Label
+var _share_btn: Button
+var _link_label: Label
+var _share_note: Label
 var _players: GridContainer
 var _track_btn: Button
 var _laps_btn: Button
@@ -71,6 +75,13 @@ func _ready() -> void:
 	_lobby.add_child(UIStyle.label("Room code — share it with your friends", 14, Color("d8c3a0")))
 	_code_label = UIStyle.label("", 52, Color("ffd84a"))
 	_lobby.add_child(_code_label)
+	_share_btn = _button(_lobby, "SHARE LINK", func() -> void: share_pressed.emit())
+	_link_label = UIStyle.label("", 13, Color("d8c3a0"))
+	_lobby.add_child(_link_label)
+	_share_note = UIStyle.label("", 15, Color("ffd84a"))
+	_share_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_share_note.custom_minimum_size = Vector2(420, 0)
+	_lobby.add_child(_share_note)
 	_players = GridContainer.new()
 	_players.add_theme_constant_override("v_separation", 2)
 	_players.add_theme_constant_override("h_separation", 24)
@@ -172,15 +183,29 @@ func _on_code_changed(text: String) -> void:
 		_code_edit.caret_column = clean.length()
 
 
-func show_entry() -> void:
+func show_entry(code: String = "") -> void:
 	_name_edit.text = GameSettings.player_name
+	_code_edit.text = code
 	_show_page(_entry)
-	(_name_edit if _name_edit.text == "" else _create_btn).grab_focus.call_deferred()
+	var first: Control = _create_btn if code == "" else _join_btn
+	(_name_edit if _name_edit.text == "" else first).grab_focus.call_deferred()
+
+
+## After SHARE LINK: what happened ("" hides the note).
+func show_share_note(text: String) -> void:
+	_share_note.text = text
+	_share_note.visible = text != ""
+	_panel.reset_size()
+	_recentre.call_deferred()
 
 
 func show_lobby(code: String, players: Array, host_pid: String, my_pid: String, settings: Dictionary, phase: String) -> void:
 	_settings = settings.duplicate()
+	if _code_label.text != code:
+		_share_note.text = ""
 	_code_label.text = code
+	_link_label.text = RoomLink.make(RoomLink.page(), code).trim_prefix("https://")
+	_share_note.visible = _share_note.text != ""
 	for c in _players.get_children():
 		_players.remove_child(c)
 		c.queue_free()

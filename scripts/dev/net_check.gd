@@ -17,6 +17,7 @@ func _run() -> void:
 	check(_snapshots() == true, "snapshot section ran to the end")
 	check(_bumps() == true, "bump section ran to the end")
 	check(_session_bits() == true, "session section ran to the end")
+	check(_room_links() == true, "room link section ran to the end")
 	print("[net_check] %d checks, %d failed" % [_count, _fails])
 	print("[net_check] ", "PASS" if _fails == 0 else "FAIL")
 	quit(0 if _fails == 0 else 1)
@@ -222,4 +223,18 @@ func _session_bits() -> bool:
 	GameSettings.load_from(path)
 	check(GameSettings.player_name == "", "a stored name of the wrong type is ignored")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	return true
+
+
+## Invite links: https://…/dirt-dash/?room=ABCD opens the join screen.
+func _room_links() -> bool:
+	var base := "https://agallea.github.io/dirt-dash/"
+	check(RoomLink.make(base, "KPQX") == base + "?room=KPQX", "link = page + ?room=CODE (got %s)" % RoomLink.make(base, "KPQX"))
+	check(RoomLink.make(base + "?room=AAAA#x", "KPQX") == base + "?room=KPQX", "an old query/hash on the page is dropped")
+	check(RoomLink.code_from("?room=KPQX") == "KPQX", "reads the code")
+	check(RoomLink.code_from("?room=kpqx") == "KPQX", "lower case is fine (keyboards autocorrect)")
+	check(RoomLink.code_from("?utm=wa&room=KPQX&x=1") == "KPQX", "other parameters are ignored")
+	check(RoomLink.code_from("?room=KPQ") == "" and RoomLink.code_from("?room=KIQX") == "" and RoomLink.code_from("") == "", "bad or missing codes give nothing")
+	check(RoomLink.code_from("?room=KPQX%20") == "KPQX", "trailing junk from chat apps is trimmed")
+	check("KPQX" in RoomLink.message("KPQX"), "share message names the room")
 	return true

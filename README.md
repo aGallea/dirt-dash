@@ -72,8 +72,11 @@ cd build/web && python3 -m http.server 8000   # then open http://localhost:8000
 Race friends on other phones or computers, up to 10 cars.
 
 1. One player taps **PLAY ONLINE**, types a name and taps **CREATE**. The lobby shows a 4-letter room
-   code: send it to your friends (switching apps to share it is fine; you keep your place for 2 minutes).
-2. The others tap **PLAY ONLINE**, type the code and tap **JOIN**.
+   code and **SHARE LINK**, which opens the phone's share menu (WhatsApp, Messages…) or, on a computer,
+   copies an invite link like `…/dirt-dash/?room=ABCD`. Switching apps to share it is fine; you keep
+   your place for 2 minutes.
+2. The others open the link (it lands on the join screen with the code filled in) and tap **JOIN**,
+   or tap **PLAY ONLINE** and type the code.
 3. The host picks the track, laps and **computer drivers** (off, fill to 4, or fill to 8), then taps **START**.
 
 Each device drives its own car and sees the others about a tenth of a second behind. Bumps push both cars.
